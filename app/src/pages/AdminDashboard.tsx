@@ -9,9 +9,11 @@ import {
   Fuel,
   Gift,
   Headphones,
+  History,
   LayoutDashboard,
   Loader2,
   LogOut,
+  Megaphone,
   Package,
   Plus,
   RefreshCw,
@@ -71,8 +73,9 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { adminApi } from '@/services/api';
+import { supabase } from '@/lib/supabase';
 
-type AdminTab = 'dashboard' | 'operations' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'settings';
+type AdminTab = 'dashboard' | 'operations' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
 type ManualModule = 'giftcards' | 'logistics' | 'fuel';
 type UserSummary = {
   first_name?: string;
@@ -371,6 +374,8 @@ const AdminDashboard = () => {
   const [search, setSearch] = useState('');
   const [operationFilter, setOperationFilter] = useState<'all' | ManualModule>('all');
   const [supportFilter, setSupportFilter] = useState('all');
+  const [supportCategoryFilter, setSupportCategoryFilter] = useState<'all' | 'chat' | 'ticket'>('all');
+  const [selectedGiftCardSale, setSelectedGiftCardSale] = useState<Record<string, unknown> | null>(null);
   const [userFilter, setUserFilter] = useState('all');
   const [txCategoryFilter, setTxCategoryFilter] = useState('all');
   const [txStatusFilter, setTxStatusFilter] = useState('all');
@@ -406,6 +411,32 @@ const AdminDashboard = () => {
     status: 'completed',
     note: ''
   });
+  const [userEditForm, setUserEditForm] = useState({
+    firstName: '',
+    lastName: '',
+    phone: '',
+    accountType: 'individual',
+    role: 'user',
+    isEmailVerified: false,
+    isPhoneVerified: false,
+    walletFrozen: false,
+    freezeReason: '',
+    dailyTransfer: 500000,
+    dailyWithdrawal: 1000000,
+    singleTransfer: 200000
+  });
+  const [notifyForm, setNotifyForm] = useState({
+    title: '',
+    message: '',
+    sendEmail: true,
+    sendSms: false
+  });
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [broadcastForm, setBroadcastForm] = useState({
+    title: '',
+    message: '',
+    segment: 'all'
+  });
 
   const { logout, user } = useAuth();
   const navigate = useNavigate();
@@ -420,6 +451,7 @@ const AdminDashboard = () => {
     { id: 'users', label: 'Users', icon: Users },
     { id: 'transactions', label: 'Transactions', icon: Wallet },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'audit', label: 'Audit Logs', icon: History },
     { id: 'settings', label: 'Settings', icon: Settings }
   ] as const;
 
@@ -435,7 +467,8 @@ const AdminDashboard = () => {
         txRes,
         settingsRes,
         supportRes,
-        reportsRes
+        reportsRes,
+        auditRes
       ] = await Promise.all([
         adminApi.getDashboardStats(),
         adminApi.getOperationOrders(),
@@ -445,7 +478,8 @@ const AdminDashboard = () => {
         adminApi.getTransactions({ limit: 100 }),
         adminApi.getSettings(),
         adminApi.getSupportTickets({ limit: 100 }),
-        adminApi.getReportsOverview({ days: 90 })
+        adminApi.getReportsOverview({ days: 90 }),
+        adminApi.getAuditLogs({ limit: 100 })
       ]);
 
       setStats(statsRes.data?.stats || {});
@@ -457,6 +491,7 @@ const AdminDashboard = () => {
       setSettings(settingsRes.data?.settings || {});
       setSupportTickets(supportRes.data?.tickets || []);
       setReports(reportsRes.data || {});
+      setAuditLogs(auditRes.data?.logs || []);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load admin data');
     } finally {
@@ -466,6 +501,34 @@ const AdminDashboard = () => {
 
   useEffect(() => {
     loadAdminData();
+  }, []);
+
+  // Live Supabase Realtime sync for incoming Support Tickets & Live Chat messages
+  useEffect(() => {
+    const channel = supabase
+      .channel('admin-support-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'support_tickets' },
+        (payload: any) => {
+          const row = payload.new;
+          if (!row?.id) return;
+          if (payload.eventType === 'INSERT') {
+            toast.info(`New ${row.category === 'chat' ? 'Live Chat' : 'Support Ticket'}: ${row.subject || row.reference}`);
+          }
+          setSupportTickets((prev) => {
+            const exists = prev.some((t) => t.id === row.id);
+            if (!exists) return [row, ...prev];
+            return prev.map((t) => (t.id === row.id ? { ...t, ...row } : t));
+          });
+          setSelectedTicket((prev) => (prev && prev.id === row.id ? { ...prev, ...row } : prev));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const searchText = search.trim().toLowerCase();
@@ -487,6 +550,8 @@ const AdminDashboard = () => {
 
   const filteredTickets = useMemo(() => supportTickets.filter((ticket) => {
     if (supportFilter !== 'all' && ticket.status !== supportFilter) return false;
+    if (supportCategoryFilter === 'chat' && ticket.category !== 'chat') return false;
+    if (supportCategoryFilter === 'ticket' && ticket.category === 'chat') return false;
     if (!searchText) return true;
     return [
       ticket.reference,
@@ -496,7 +561,7 @@ const AdminDashboard = () => {
       ticket.priority,
       userName(ticket.user)
     ].some((value) => String(value || '').toLowerCase().includes(searchText));
-  }), [supportTickets, searchText, supportFilter]);
+  }), [supportTickets, searchText, supportFilter, supportCategoryFilter]);
 
   const filteredUsers = useMemo(() => users.filter((row) => {
     if (userFilter === 'active' && !row.is_active) return false;
@@ -668,16 +733,113 @@ const AdminDashboard = () => {
     setSelectedUserForModal(row);
     setSelectedUserDetail(null);
     setWalletAdjForm({ type: 'credit', amount: '', reason: '' });
+    setNotifyForm({ title: '', message: '', sendEmail: true, sendSms: false });
     try {
       setUserModalLoading(true);
       const res = await adminApi.getUser(row.id);
       if (res.data) {
         setSelectedUserDetail(res.data);
+        const u = res.data.user || row;
+        const w = res.data.wallet || {};
+        setUserEditForm({
+          firstName: u.first_name || '',
+          lastName: u.last_name || '',
+          phone: u.phone || '',
+          accountType: u.account_type || 'individual',
+          role: u.role || 'user',
+          isEmailVerified: Boolean(u.is_email_verified),
+          isPhoneVerified: Boolean(u.is_phone_verified),
+          walletFrozen: Boolean(w.is_frozen),
+          freezeReason: w.freeze_reason || '',
+          dailyTransfer: Number(w.limits?.dailyTransfer ?? 500000),
+          dailyWithdrawal: Number(w.limits?.dailyWithdrawal ?? 1000000),
+          singleTransfer: Number(w.limits?.singleTransfer ?? 200000)
+        });
       }
-    } catch (err) {
+    } catch {
       toast.error('Failed to load user details');
     } finally {
       setUserModalLoading(false);
+    }
+  };
+
+  const handleSaveUserManagement = async () => {
+    if (!selectedUserForModal) return;
+    try {
+      setActionLoading(true);
+      const res = await adminApi.updateUser(selectedUserForModal.id, {
+        firstName: userEditForm.firstName,
+        lastName: userEditForm.lastName,
+        phone: userEditForm.phone,
+        accountType: userEditForm.accountType,
+        role: userEditForm.role,
+        isEmailVerified: userEditForm.isEmailVerified,
+        isPhoneVerified: userEditForm.isPhoneVerified,
+        walletFrozen: userEditForm.walletFrozen,
+        freezeReason: userEditForm.freezeReason,
+        limits: {
+          ...(selectedUserDetail?.wallet?.limits || {}),
+          dailyTransfer: Number(userEditForm.dailyTransfer) || 500000,
+          dailyWithdrawal: Number(userEditForm.dailyWithdrawal) || 1000000,
+          singleTransfer: Number(userEditForm.singleTransfer) || 200000
+        }
+      });
+      if (res.data?.success) {
+        toast.success('Customer profile & wallet controls updated');
+        const refreshed = await adminApi.getUser(selectedUserForModal.id);
+        setSelectedUserDetail(refreshed.data || null);
+        if (refreshed.data?.user) setSelectedUserForModal(refreshed.data.user);
+        await loadAdminData();
+      } else {
+        toast.error(res.error || 'Failed to update customer');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update customer');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleResetUserPin = async () => {
+    if (!selectedUserForModal) return;
+    try {
+      setActionLoading(true);
+      const res = await adminApi.resetUserPin(selectedUserForModal.id);
+      if (res.data?.success) {
+        toast.success(res.data.message || 'Transaction PIN reset');
+      } else {
+        toast.error(res.error || 'Failed to reset PIN');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to reset PIN');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleSendDirectNotification = async () => {
+    if (!selectedUserForModal || !notifyForm.title.trim() || !notifyForm.message.trim()) {
+      toast.error('Title and message are required');
+      return;
+    }
+    try {
+      setActionLoading(true);
+      const res = await adminApi.sendUserNotification(selectedUserForModal.id, {
+        title: notifyForm.title.trim(),
+        message: notifyForm.message.trim(),
+        sendEmail: notifyForm.sendEmail,
+        sendSms: notifyForm.sendSms
+      });
+      if (res.data?.success) {
+        toast.success('Notification sent to customer');
+        setNotifyForm({ title: '', message: '', sendEmail: true, sendSms: false });
+      } else {
+        toast.error(res.error || 'Failed to send notification');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to send notification');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -1117,7 +1279,15 @@ const AdminDashboard = () => {
                   <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                     <CardTitle>Customer Support Console</CardTitle>
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ticket, issue, customer" className="sm:w-72" />
+                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ticket, issue, customer" className="sm:w-64" />
+                      <Select value={supportCategoryFilter} onValueChange={(v) => setSupportCategoryFilter(v as 'all' | 'chat' | 'ticket')}>
+                        <SelectTrigger className="sm:w-40"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">All channels</SelectItem>
+                          <SelectItem value="chat">Live Chat</SelectItem>
+                          <SelectItem value="ticket">Support Tickets</SelectItem>
+                        </SelectContent>
+                      </Select>
                       <Select value={supportFilter} onValueChange={setSupportFilter}>
                         <SelectTrigger className="sm:w-48"><SelectValue /></SelectTrigger>
                         <SelectContent>
@@ -1168,6 +1338,9 @@ const AdminDashboard = () => {
                             <TableCell>{formatCurrency(Number(sale.payout_amount || 0))}</TableCell>
                             <TableCell><Badge className={statusClass(String(sale.status))}>{String(sale.status)}</Badge></TableCell>
                             <TableCell className="space-x-2 text-right">
+                              <Button size="sm" variant="outline" onClick={() => setSelectedGiftCardSale(sale)}>
+                                <Eye className="h-4 w-4" />Inspect
+                              </Button>
                               <Button size="sm" disabled={actionLoading || sale.status !== 'pending_review'} onClick={() => handleGiftCardDecision(String(sale.id), 'approve')}><CheckCircle className="h-4 w-4" />Approve</Button>
                               <Button size="sm" variant="destructive" disabled={actionLoading || sale.status !== 'pending_review'} onClick={() => handleGiftCardDecision(String(sale.id), 'reject')}><XCircle className="h-4 w-4" />Reject</Button>
                             </TableCell>
@@ -1421,7 +1594,17 @@ const AdminDashboard = () => {
                               <div className="text-sm">{row.email}</div>
                               <div className="text-xs text-slate-500">{row.phone || 'No phone'}</div>
                             </TableCell>
-                            <TableCell><Badge className={statusClass(row.role)}>{row.role || 'user'}</Badge></TableCell>
+                            <TableCell>
+                              <Select value={row.role || 'user'} onValueChange={(role) => handleUserUpdate(row, { role })}>
+                                <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="user">User</SelectItem>
+                                  <SelectItem value="driver">Driver</SelectItem>
+                                  <SelectItem value="admin">Admin</SelectItem>
+                                  <SelectItem value="super_admin">Super Admin</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </TableCell>
                             <TableCell>
                               <Select value={row.kyc_status || 'pending'} onValueChange={(kycStatus) => handleUserUpdate(row, { kycStatus })}>
                                 <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
@@ -1814,53 +1997,61 @@ const AdminDashboard = () => {
                         </div>
                       </div>
 
-                      <div className="space-y-3 pt-2">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-slate-600">Company Cold/Hot Deposit Addresses (Fallback / Manual)</Label>
-                        <div className="grid gap-3">
-                          <div>
-                            <Label className="text-xs">Bitcoin (BTC) Deposit Address</Label>
-                            <Input
-                              className="font-mono text-xs"
-                              value={settings.crypto?.depositAddresses?.btc ?? 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh'}
-                              onChange={(event) => updateSettingsPath('crypto', {
-                                ...(settings.crypto || {}),
-                                depositAddresses: {
-                                  ...(settings.crypto?.depositAddresses || {}),
-                                  btc: event.target.value
-                                }
-                              })}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">Ethereum (ETH / ERC-20) Deposit Address</Label>
-                            <Input
-                              className="font-mono text-xs"
-                              value={settings.crypto?.depositAddresses?.eth ?? '0x71C8008d5bAe6fE5EbC3D0BE5465C0C2D8190779'}
-                              onChange={(event) => updateSettingsPath('crypto', {
-                                ...(settings.crypto || {}),
-                                depositAddresses: {
-                                  ...(settings.crypto?.depositAddresses || {}),
-                                  eth: event.target.value
-                                }
-                              })}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">Tether (USDT TRC-20) Deposit Address</Label>
-                            <Input
-                              className="font-mono text-xs"
-                              value={settings.crypto?.depositAddresses?.usdt ?? 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'}
-                              onChange={(event) => updateSettingsPath('crypto', {
-                                ...(settings.crypto || {}),
-                                depositAddresses: {
-                                  ...(settings.crypto?.depositAddresses || {}),
-                                  usdt: event.target.value
-                                }
-                              })}
-                            />
-                          </div>
+                      <div className="pt-2 border-t border-slate-100">
+                        <p className="text-xs font-bold text-slate-800 mb-2">Custom NGN Price Overrides (Optional — leave 0 or blank for live market rate)</p>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          {(['btc', 'eth', 'usdt'] as const).map((coin) => (
+                            <div key={coin}>
+                              <Label className="uppercase">{coin} Override (₦)</Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                placeholder="Live rate"
+                                value={settings.crypto?.customPrices?.[coin] ?? ''}
+                                onChange={(event) => {
+                                  const raw = event.target.value;
+                                  const currentCustom = settings.crypto?.customPrices || {};
+                                  updateSettingsPath('crypto', {
+                                    ...(settings.crypto || {}),
+                                    customPrices: {
+                                      ...currentCustom,
+                                      [coin]: raw === '' ? 0 : Number(raw)
+                                    }
+                                  });
+                                }}
+                              />
+                            </div>
+                          ))}
                         </div>
                       </div>
+
+                      <div className="pt-2 border-t border-slate-100">
+                        <p className="text-xs font-bold text-slate-800 mb-2">Fallback Deposit Wallet Addresses (Used when Quidax sub-wallets are offline)</p>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          {(['btc', 'eth', 'usdt'] as const).map((coin) => (
+                            <div key={coin}>
+                              <Label className="uppercase">{coin} Deposit Address</Label>
+                              <Input
+                                type="text"
+                                className="font-mono text-xs"
+                                placeholder={`Enter ${coin.toUpperCase()} address`}
+                                value={settings.crypto?.adminWallets?.[coin] ?? ''}
+                                onChange={(event) => {
+                                  const currentWallets = settings.crypto?.adminWallets || {};
+                                  updateSettingsPath('crypto', {
+                                    ...(settings.crypto || {}),
+                                    adminWallets: {
+                                      ...currentWallets,
+                                      [coin]: event.target.value
+                                    }
+                                  });
+                                }}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
                     </CardContent>
                   </Card>
 
@@ -1895,7 +2086,116 @@ const AdminDashboard = () => {
                       </div>
                     </CardContent>
                   </Card>
+
+                  {/* Bulk Broadcast Notifications */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Megaphone className="h-5 w-5 text-[#ea580c]" />
+                        Bulk Broadcast Announcement
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <Label>Target Audience</Label>
+                          <Select value={broadcastForm.segment} onValueChange={(segment) => setBroadcastForm(prev => ({ ...prev, segment }))}>
+                            <SelectTrigger><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">All Users</SelectItem>
+                              <SelectItem value="active">Active Users Only</SelectItem>
+                              <SelectItem value="kyc_pending">KYC Pending / In Review</SelectItem>
+                              <SelectItem value="drivers">Registered Drivers</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label>Announcement Title</Label>
+                          <Input
+                            placeholder="e.g. Scheduled Maintenance Notice"
+                            value={broadcastForm.title}
+                            onChange={(e) => setBroadcastForm(prev => ({ ...prev, title: e.target.value }))}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Label>Message</Label>
+                        <Textarea
+                          placeholder="Write your announcement..."
+                          value={broadcastForm.message}
+                          onChange={(e) => setBroadcastForm(prev => ({ ...prev, message: e.target.value }))}
+                        />
+                      </div>
+                      <Button
+                        disabled={actionLoading || !broadcastForm.title.trim() || !broadcastForm.message.trim()}
+                        onClick={async () => {
+                          try {
+                            setActionLoading(true);
+                            const res = await adminApi.broadcastNotification({
+                              title: broadcastForm.title.trim(),
+                              message: broadcastForm.message.trim(),
+                              segment: broadcastForm.segment
+                            });
+                            if (res.data?.success) {
+                              toast.success(res.data.message || 'Broadcast sent');
+                              setBroadcastForm({ title: '', message: '', segment: 'all' });
+                              await loadAdminData();
+                            } else {
+                              toast.error(res.error || 'Broadcast failed');
+                            }
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : 'Broadcast failed');
+                          } finally {
+                            setActionLoading(false);
+                          }
+                        }}
+                      >
+                        <Megaphone className="h-4 w-4" />
+                        Send Broadcast
+                      </Button>
+                    </CardContent>
+                  </Card>
                 </div>
+              )}
+
+              {activeTab === 'audit' && (
+                <Card>
+                  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <CardTitle>Admin Audit Trail</CardTitle>
+                    <Button variant="outline" size="sm" onClick={loadAdminData}>
+                      <RefreshCw className="h-4 w-4" />
+                      Refresh Logs
+                    </Button>
+                  </CardHeader>
+                  <CardContent>
+                    {auditLogs.length === 0 ? (
+                      <p className="text-sm text-slate-500 text-center py-10">No admin audit logs recorded yet.</p>
+                    ) : (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Time</TableHead>
+                            <TableHead>Admin</TableHead>
+                            <TableHead>Action</TableHead>
+                            <TableHead>Target</TableHead>
+                            <TableHead>Details</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {auditLogs.map((log) => (
+                            <TableRow key={log.id}>
+                              <TableCell className="text-xs text-slate-500 whitespace-nowrap">{formatDate(log.created_at)}</TableCell>
+                              <TableCell className="text-xs font-medium">{log.admin_email || 'System'}</TableCell>
+                              <TableCell><Badge variant="outline" className="font-mono text-[11px]">{log.action}</Badge></TableCell>
+                              <TableCell className="text-xs font-mono">{log.target_type ? `${log.target_type}:${log.target_id || ''}` : '-'}</TableCell>
+                              <TableCell className="text-xs text-slate-600 max-w-xs truncate">{JSON.stringify(log.details || {})}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    )}
+                  </CardContent>
+                </Card>
               )}
             </>
           )}
@@ -1928,23 +2228,125 @@ const AdminDashboard = () => {
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-xs text-slate-500 font-semibold">Wallet Balance</p>
                   <p className="text-2xl font-black text-emerald-600 mt-1">
-                    {formatCurrency(Number(selectedUserDetail?.wallet?.balance || 0))}
+                    {formatCurrency(Number(selectedUserDetail?.wallet?.naira_balance ?? selectedUserDetail?.wallet?.balance ?? 0))}
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Account: {selectedUserDetail?.wallet?.account_number || 'Virtual pending'}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Account: {selectedUserDetail?.wallet?.virtual_account?.accountNumber || selectedUserDetail?.wallet?.account_number || 'Virtual pending'}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 font-semibold">Phone & Account Type</p>
-                  <p className="text-sm font-bold text-slate-800 mt-1">{selectedUserForModal.phone || 'No phone'}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Role: {selectedUserForModal.role || 'user'}</p>
+                  <p className="text-xs text-slate-500 font-semibold">Verification &amp; BVN</p>
+                  <p className="text-sm font-bold text-slate-800 mt-1">
+                    {selectedUserDetail?.user?.bvn_verified ? 'BVN Verified' : selectedUserDetail?.user?.has_bvn ? `BVN Pending (***${selectedUserDetail?.user?.bvn_last4})` : 'No BVN submitted'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Email: {selectedUserDetail?.user?.is_email_verified ? 'Verified' : 'Unverified'} · Phone: {selectedUserDetail?.user?.is_phone_verified ? 'Verified' : 'Unverified'}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 font-semibold">Status</p>
+                  <p className="text-xs text-slate-500 font-semibold">Account Status</p>
                   <p className={`text-sm font-bold mt-1 ${selectedUserForModal.is_active ? 'text-emerald-600' : 'text-red-600'}`}>
                     {selectedUserForModal.is_active ? 'Active Customer' : 'Suspended Account'}
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Joined: {formatDate(selectedUserForModal.created_at)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Wallet: {selectedUserDetail?.wallet?.is_frozen ? 'FROZEN' : 'Active'} · Joined {formatDate(selectedUserForModal.created_at)}
+                  </p>
                 </div>
               </div>
+
+              {/* Full Profile, Role & Wallet Freeze/Limits Controls */}
+              <Card>
+                <CardHeader className="py-3">
+                  <CardTitle className="text-sm font-bold text-slate-900">Profile, Role &amp; Wallet Controls</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4 pt-0">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <Label>First Name</Label>
+                      <Input value={userEditForm.firstName} onChange={(e) => setUserEditForm(prev => ({ ...prev, firstName: e.target.value }))} />
+                    </div>
+                    <div>
+                      <Label>Last Name</Label>
+                      <Input value={userEditForm.lastName} onChange={(e) => setUserEditForm(prev => ({ ...prev, lastName: e.target.value }))} />
+                    </div>
+                    <div>
+                      <Label>Phone</Label>
+                      <Input value={userEditForm.phone} onChange={(e) => setUserEditForm(prev => ({ ...prev, phone: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div>
+                      <Label>Role</Label>
+                      <Select value={userEditForm.role} onValueChange={(role) => setUserEditForm(prev => ({ ...prev, role }))}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="user">User</SelectItem>
+                          <SelectItem value="driver">Driver</SelectItem>
+                          <SelectItem value="admin">Admin</SelectItem>
+                          <SelectItem value="super_admin">Super Admin</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Account Type</Label>
+                      <Select value={userEditForm.accountType} onValueChange={(accountType) => setUserEditForm(prev => ({ ...prev, accountType }))}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="individual">Individual</SelectItem>
+                          <SelectItem value="business">Business</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 mt-5">
+                      <span className="text-xs font-semibold">Email Verified</span>
+                      <Switch checked={userEditForm.isEmailVerified} onCheckedChange={(checked) => setUserEditForm(prev => ({ ...prev, isEmailVerified: checked }))} />
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 mt-5">
+                      <span className="text-xs font-semibold">Phone Verified</span>
+                      <Switch checked={userEditForm.isPhoneVerified} onCheckedChange={(checked) => setUserEditForm(prev => ({ ...prev, isPhoneVerified: checked }))} />
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3 pt-2 border-t border-slate-100">
+                    <div>
+                      <Label>Daily Transfer Limit (₦)</Label>
+                      <Input type="number" value={userEditForm.dailyTransfer} onChange={(e) => setUserEditForm(prev => ({ ...prev, dailyTransfer: Number(e.target.value) }))} />
+                    </div>
+                    <div>
+                      <Label>Daily Withdrawal Limit (₦)</Label>
+                      <Input type="number" value={userEditForm.dailyWithdrawal} onChange={(e) => setUserEditForm(prev => ({ ...prev, dailyWithdrawal: Number(e.target.value) }))} />
+                    </div>
+                    <div>
+                      <Label>Single Transfer Limit (₦)</Label>
+                      <Input type="number" value={userEditForm.singleTransfer} onChange={(e) => setUserEditForm(prev => ({ ...prev, singleTransfer: Number(e.target.value) }))} />
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 items-end">
+                    <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">Freeze Wallet</p>
+                        <p className="text-[11px] text-slate-500">Block outgoing transfers and withdrawals</p>
+                      </div>
+                      <Switch checked={userEditForm.walletFrozen} onCheckedChange={(checked) => setUserEditForm(prev => ({ ...prev, walletFrozen: checked }))} />
+                    </div>
+                    <div>
+                      <Label>Freeze Reason</Label>
+                      <Input
+                        placeholder="Optional reason when wallet is frozen"
+                        value={userEditForm.freezeReason}
+                        onChange={(e) => setUserEditForm(prev => ({ ...prev, freezeReason: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" disabled={actionLoading} onClick={handleSaveUserManagement}>
+                      {actionLoading ? 'Saving...' : 'Save Profile & Wallet Controls'}
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={actionLoading} onClick={handleResetUserPin}>
+                      Reset Transaction PIN
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
 
               {/* Manual Wallet Adjustment Console */}
               <Card className="border-orange-200 bg-orange-50/20">
@@ -1998,43 +2400,91 @@ const AdminDashboard = () => {
                 </CardContent>
               </Card>
 
-              {/* Quick KYC Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-white">
-                <div>
-                  <p className="font-bold text-sm">KYC Verification Controls</p>
-                  <p className="text-xs text-slate-500">Update verification status and alert customer</p>
+              {/* Quick KYC Controls & Submitted Documents */}
+              <div className="space-y-3 p-4 rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-sm">KYC &amp; BVN Verification</p>
+                    <p className="text-xs text-slate-500">Review submitted identity documents before approving</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-emerald-700 hover:bg-emerald-50"
+                      disabled={actionLoading || selectedUserForModal.kyc_status === 'verified'}
+                      onClick={() => handleUserUpdate(selectedUserForModal, { kycStatus: 'verified' })}
+                    >
+                      <CheckCircle className="h-4 w-4" />
+                      Verify KYC
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-red-700 hover:bg-red-50"
+                      disabled={actionLoading || selectedUserForModal.kyc_status === 'rejected'}
+                      onClick={() => handleUserUpdate(selectedUserForModal, { kycStatus: 'rejected' })}
+                    >
+                      <XCircle className="h-4 w-4" />
+                      Reject KYC
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={selectedUserForModal.is_active ? 'destructive' : 'outline'}
+                      disabled={actionLoading}
+                      onClick={() => handleUserUpdate(selectedUserForModal, { isActive: !selectedUserForModal.is_active })}
+                    >
+                      {selectedUserForModal.is_active ? 'Suspend Account' : 'Activate Account'}
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-emerald-700 hover:bg-emerald-50"
-                    disabled={actionLoading || selectedUserForModal.kyc_status === 'verified'}
-                    onClick={() => handleUserUpdate(selectedUserForModal, { kycStatus: 'verified' })}
-                  >
-                    <CheckCircle className="h-4 w-4" />
-                    Verify KYC
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-red-700 hover:bg-red-50"
-                    disabled={actionLoading || selectedUserForModal.kyc_status === 'rejected'}
-                    onClick={() => handleUserUpdate(selectedUserForModal, { kycStatus: 'rejected' })}
-                  >
-                    <XCircle className="h-4 w-4" />
-                    Reject KYC
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={selectedUserForModal.is_active ? 'destructive' : 'outline'}
-                    disabled={actionLoading}
-                    onClick={() => handleUserUpdate(selectedUserForModal, { isActive: !selectedUserForModal.is_active })}
-                  >
-                    {selectedUserForModal.is_active ? 'Suspend Account' : 'Activate Account'}
-                  </Button>
-                </div>
+                {Array.isArray(selectedUserDetail?.user?.kyc_documents) && selectedUserDetail.user.kyc_documents.length > 0 ? (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    {selectedUserDetail.user.kyc_documents.map((doc: any, idx: number) => (
+                      <div key={doc.id || idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                        <div>
+                          <span className="font-bold uppercase">{String(doc.idType || 'ID').replaceAll('_', ' ')}</span>
+                          <span className="ml-2 font-mono text-slate-600">{doc.idNumber}</span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {doc.documentUrl && (
+                            <a href={doc.documentUrl} target="_blank" rel="noreferrer" className="text-[#ea580c] font-semibold hover:underline">
+                              View Document
+                            </a>
+                          )}
+                          <span className="text-slate-400">{doc.submittedAt ? formatDate(doc.submittedAt) : ''}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">No KYC ID documents uploaded yet.</p>
+                )}
               </div>
+
+              {/* Send Direct Notification */}
+              <Card>
+                <CardHeader className="py-3">
+                  <CardTitle className="text-sm font-bold text-slate-900">Send Direct Customer Notification</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 pt-0">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Input placeholder="Notification title" value={notifyForm.title} onChange={(e) => setNotifyForm(prev => ({ ...prev, title: e.target.value }))} />
+                    <div className="flex items-center gap-4 px-2">
+                      <label className="flex items-center gap-2 text-xs font-medium">
+                        <Switch checked={notifyForm.sendEmail} onCheckedChange={(checked) => setNotifyForm(prev => ({ ...prev, sendEmail: checked }))} /> Email
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-medium">
+                        <Switch checked={notifyForm.sendSms} onCheckedChange={(checked) => setNotifyForm(prev => ({ ...prev, sendSms: checked }))} /> SMS
+                      </label>
+                    </div>
+                  </div>
+                  <Textarea placeholder="Message body..." value={notifyForm.message} onChange={(e) => setNotifyForm(prev => ({ ...prev, message: e.target.value }))} />
+                  <Button size="sm" variant="outline" disabled={actionLoading || !notifyForm.title.trim() || !notifyForm.message.trim()} onClick={handleSendDirectNotification}>
+                    Send Notification
+                  </Button>
+                </CardContent>
+              </Card>
 
               {/* Recent Activity for this User */}
               <div>
@@ -2225,6 +2675,72 @@ const AdminDashboard = () => {
         </DialogContent>
       </Dialog>
 
+      {/* Gift Card Sell Inspection Modal */}
+      <Dialog open={!!selectedGiftCardSale} onOpenChange={(open) => !open && setSelectedGiftCardSale(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Gift Card Trade Review</DialogTitle>
+            <DialogDescription>
+              {selectedGiftCardSale ? `${String(selectedGiftCardSale.card_currency || '')} ${String(selectedGiftCardSale.card_value || '')} ${String(selectedGiftCardSale.card_type || '')}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {selectedGiftCardSale && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 border border-slate-200">
+                <div>
+                  <span className="text-slate-500 block">Customer</span>
+                  <span className="font-bold">{userName(selectedGiftCardSale.user as UserSummary)}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Payout (Rate: ₦{String(selectedGiftCardSale.rate || 0)})</span>
+                  <span className="font-bold text-emerald-700">{formatCurrency(Number(selectedGiftCardSale.payout_amount || 0))}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Card Code</span>
+                  <span className="font-mono font-bold select-all">{String(selectedGiftCardSale.card_code || 'N/A')}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Card PIN</span>
+                  <span className="font-mono font-bold select-all">{String(selectedGiftCardSale.card_pin || 'None')}</span>
+                </div>
+              </div>
+              {Boolean(selectedGiftCardSale.card_image) && (
+                <div className="space-y-1">
+                  <Label>Submitted Card Image</Label>
+                  <img
+                    src={String(selectedGiftCardSale.card_image)}
+                    alt="Gift card proof"
+                    className="max-h-56 w-full object-contain rounded-xl border border-slate-200 bg-slate-50"
+                  />
+                </div>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setSelectedGiftCardSale(null)}>Close</Button>
+                <Button
+                  variant="destructive"
+                  disabled={actionLoading || selectedGiftCardSale.status !== 'pending_review'}
+                  onClick={async () => {
+                    await handleGiftCardDecision(String(selectedGiftCardSale.id), 'reject');
+                    setSelectedGiftCardSale(null);
+                  }}
+                >
+                  Reject
+                </Button>
+                <Button
+                  disabled={actionLoading || selectedGiftCardSale.status !== 'pending_review'}
+                  onClick={async () => {
+                    await handleGiftCardDecision(String(selectedGiftCardSale.id), 'approve');
+                    setSelectedGiftCardSale(null);
+                  }}
+                >
+                  Approve &amp; Credit
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!selectedOrder} onOpenChange={(open) => !open && setSelectedOrder(null)}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
@@ -2243,7 +2759,21 @@ const AdminDashboard = () => {
           </DialogHeader>
           <div className="space-y-3">
             <div><Label>Status</Label><Select value={nextStatus} onValueChange={setNextStatus}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{statusDialog.module === 'logistics' ? (<><SelectItem value="accepted">Accepted</SelectItem><SelectItem value="picked_up">Picked Up</SelectItem><SelectItem value="in_transit">In Transit</SelectItem><SelectItem value="delivered">Delivered</SelectItem><SelectItem value="cancelled">Cancelled</SelectItem></>) : (<><SelectItem value="accepted">Accepted</SelectItem><SelectItem value="dispatched">Dispatched</SelectItem><SelectItem value="delivered">Delivered</SelectItem><SelectItem value="cancelled">Cancelled</SelectItem></>)}</SelectContent></Select></div>
-            <div><Label>Assigned operator</Label><Input value={assignedTo} onChange={(event) => setAssignedTo(event.target.value)} placeholder="Driver, dispatcher, or operator email" /></div>
+            <div>
+              <Label>Assigned driver / operator</Label>
+              {users.some((u) => u.role === 'driver') && (
+                <Select value={users.some((u) => u.email === assignedTo || u.id === assignedTo) ? assignedTo : 'custom'} onValueChange={(val) => { if (val !== 'custom') setAssignedTo(val); }}>
+                  <SelectTrigger className="mb-2"><SelectValue placeholder="Select registered driver" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="custom">Custom / Manual entry</SelectItem>
+                    {users.filter((u) => u.role === 'driver').map((driver) => (
+                      <SelectItem key={driver.id} value={driver.email || driver.id}>{userName(driver)} ({driver.email || driver.id})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <Input value={assignedTo} onChange={(event) => setAssignedTo(event.target.value)} placeholder="Driver, dispatcher, or operator email" />
+            </div>
             <div><Label>Proof URL</Label><Input value={proofUrl} onChange={(event) => setProofUrl(event.target.value)} placeholder="Optional delivery proof link" /></div>
             <div><Label>Note</Label><Textarea value={adminNote} onChange={(event) => setAdminNote(event.target.value)} placeholder="Customer-visible update or internal proof note" /></div>
           </div>

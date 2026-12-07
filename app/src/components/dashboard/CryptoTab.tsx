@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cryptoApi } from '@/services/api';
 import { BitcoinIcon, EthereumIcon, TetherIcon } from '@/components/icons';
+import { TransactionPinModal } from '@/components/TransactionPinModal';
+import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 
 const getCryptoSvgIcon = (symbol: string, className = "w-8 h-8") => {
   switch (symbol.toLowerCase()) {
@@ -41,17 +43,16 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
 
   // Assets and price states
   const [assets, setAssets] = useState<any[]>([]);
-  const [prices, setPrices] = useState<Record<string, number>>({
-    btc: 98500000,
-    eth: 5200000,
-    usdt: 1550
-  });
-  const [priceChanges, setPriceChanges] = useState<Record<string, number>>({
-    btc: 2.4,
-    eth: 1.8,
-    usdt: 0.0
-  });
-
+  const [prices, setPrices] = useState<Record<string, number>>({});
+  const [buyPrices, setBuyPrices] = useState<Record<string, number>>({});
+  const [sellPrices, setSellPrices] = useState<Record<string, number>>({});
+  const [usdPrices, setUsdPrices] = useState<Record<string, number | null>>({});
+  const [priceSources, setPriceSources] = useState<Record<string, string>>({});
+  const [priceChanges, setPriceChanges] = useState<Record<string, number | null>>({});
+  const [margins, setMargins] = useState<{ buyMargin: number; sellMargin: number } | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [cryptoHistory, setCryptoHistory] = useState<any[]>([]);
+  const hasPrices = ['btc','eth','usdt'].every(symbol => Number.isFinite(prices[symbol]) && prices[symbol]>0);
   // Wallet address state
   const [selectedWalletCoin, setSelectedWalletCoin] = useState('btc');
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
@@ -71,7 +72,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [actionLoading, setActionLoading] = useState(false);
 
   const cryptos = [
-    { id: 'btc', name: 'Bitcoin', symbol: 'BTC', price: prices.btc, change: priceChanges.btc, balance: assets.find(a => a.symbol === 'btc')?.balance || initialCryptoBalance },
+    { id: 'btc', name: 'Bitcoin', symbol: 'BTC', price: prices.btc, change: priceChanges.btc, balance: assets.find(a => a.symbol === 'btc')?.balance ?? initialCryptoBalance },
     { id: 'eth', name: 'Ethereum', symbol: 'ETH', price: prices.eth, change: priceChanges.eth, balance: assets.find(a => a.symbol === 'eth')?.balance || 0 },
     { id: 'usdt', name: 'Tether', symbol: 'USDT', price: prices.usdt, change: priceChanges.usdt, balance: assets.find(a => a.symbol === 'usdt')?.balance || 0 },
   ];
@@ -83,28 +84,32 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       
       // Fetch prices
       const priceRes = await cryptoApi.getPrices();
-      if (priceRes.data && priceRes.data.success) {
-        const p = priceRes.data.prices;
-        if (p) {
-          setPrices({
-            btc: p.BTC?.ngn || p.btc?.ngn || p.btc || 98500000,
-            eth: p.ETH?.ngn || p.eth?.ngn || p.eth || 5200000,
-            usdt: p.USDT?.ngn || p.usdt?.ngn || p.usdt || 1550
-          });
-          setPriceChanges({
-            btc: p.BTC?.change24h || priceRes.data.changes?.btc || 2.4,
-            eth: p.ETH?.change24h || priceRes.data.changes?.eth || 1.8,
-            usdt: p.USDT?.change24h || priceRes.data.changes?.usdt || 0.0
-          });
-        }
-      }
+      if (!priceRes.data?.success || !priceRes.data.prices) throw new Error(priceRes.error || 'Live prices unavailable');
+      const p = priceRes.data.prices;
+      const values = Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, Number(p[symbol.toUpperCase()]?.ngn)]));
+      if (!Object.values(values).every(value => Number.isFinite(value) && value>0)) throw new Error('Live prices unavailable');
+      setPrices(values);
+      setBuyPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, Number(p[symbol.toUpperCase()].buyPrice)])));
+      setSellPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, Number(p[symbol.toUpperCase()].sellPrice)])));
+      setUsdPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].usd ?? null])));
+      setPriceSources(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].source])));
+      setPriceChanges(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].change24h ?? null])));
+      setMargins(priceRes.data.margins || null);
+      setLastUpdated(priceRes.data.lastUpdated || new Date().toISOString());
 
-      // Fetch assets
-      const assetRes = await cryptoApi.getAssets();
+      // Fetch assets & recent crypto transactions
+      const [assetRes, txRes] = await Promise.all([
+        cryptoApi.getAssets(),
+        cryptoApi.getTransactions()
+      ]);
       if (assetRes.data && assetRes.data.success) {
         setAssets(assetRes.data.assets || []);
       }
+      if (txRes.data && txRes.data.success) {
+        setCryptoHistory((txRes.data.transactions || []).slice(0, 8));
+      }
     } catch (err: any) {
+      setPrices({});
       console.error('Failed to fetch crypto prices/assets:', err);
       setError(err.message || 'Crypto provider is unavailable. Please try again later.');
     } finally {
@@ -146,20 +151,25 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   };
 
   useEffect(() => {
-    fetchCryptoData();
+    void fetchCryptoData();
+    const timer = setInterval(() => { void fetchCryptoData(); }, 30000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
     fetchWalletAddress(selectedWalletCoin);
   }, [selectedWalletCoin]);
 
-  const handleTradeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tradeAmount || parseFloat(tradeAmount) <= 0) {
-      setError('Please enter a valid amount');
-      return;
-    }
+  const {
+    pinModalOpen,
+    pinModalTitle,
+    pinModalDescription,
+    requestPin,
+    handlePinSuccess,
+    closePinModal
+  } = usePinConfirmation();
 
+  const executeTrade = async () => {
     try {
       setActionLoading(true);
       setError(null);
@@ -185,10 +195,6 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           amount: parseFloat(tradeAmount)
         });
       } else {
-        if (!withdrawAddress.trim()) {
-          setError('Enter a withdrawal address');
-          return;
-        }
         response = await cryptoApi.withdraw({
           crypto: selectedCoin,
           amount: parseFloat(tradeAmount),
@@ -212,13 +218,37 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
     }
   };
 
+  const handleTradeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tradeAmount || parseFloat(tradeAmount) <= 0) {
+      setError('Please enter a valid amount');
+      return;
+    }
+    if (activeAction === 'withdraw' && !withdrawAddress.trim()) {
+      setError('Enter a withdrawal address');
+      return;
+    }
+    await requestPin(executeTrade, {
+      title: `Authorize Crypto ${activeAction.toUpperCase()}`,
+      description: `Enter your 4-digit PIN to confirm this ${activeAction} order`
+    });
+  };
+
   // Compute total crypto balance in Naira
   const totalCryptoNaira = cryptos.reduce((total, coin) => total + (coin.balance * coin.price), 0);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-[#1a1a1a]">Crypto Portal</h1>
+        <div>
+          <h1 className="text-2xl font-bold text-[#1a1a1a]">Crypto Portal</h1>
+          {lastUpdated && (
+            <p className="text-[11px] text-[#888]">
+              Live rates updated {new Date(lastUpdated).toLocaleTimeString()}
+              {margins ? ` · Buy +${margins.buyMargin}% / Sell ${margins.sellMargin}%` : ''}
+            </p>
+          )}
+        </div>
         <button 
           onClick={fetchCryptoData}
           disabled={pricesLoading}
@@ -235,7 +265,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
         <div className="relative z-10">
           <p className="text-white/60 text-sm mb-2">Total Crypto Value (Estimated)</p>
           <h2 className="text-4xl font-extrabold tracking-tight">
-            ₦{totalCryptoNaira.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            ₦{(hasPrices ? totalCryptoNaira : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </h2>
           <div className="mt-4 flex gap-4 text-xs text-white/70">
             {cryptos.map(coin => (
@@ -301,12 +331,25 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                     <div>
                       <p className="font-semibold text-[#1a1a1a] text-sm">{crypto.name}</p>
                       <p className="text-xs text-[#999]">{crypto.balance.toFixed(4)} {crypto.symbol}</p>
+                      {hasPrices && (
+                        <p className="text-[11px] text-[#666] font-medium mt-0.5">
+                          1 {crypto.symbol} = ₦{Math.round(crypto.price).toLocaleString()}
+                          {usdPrices[crypto.id] ? ` ($${Number(usdPrices[crypto.id]).toLocaleString()})` : ''}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="font-bold text-sm text-[#1a1a1a]">₦{(crypto.price * crypto.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-                    <p className={`text-xs font-semibold ${crypto.change >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                      {crypto.change >= 0 ? '+' : ''}{crypto.change}%
+                    <p className="font-bold text-sm text-[#1a1a1a]">₦{hasPrices ? (crypto.price * crypto.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--'}</p>
+                    <p className="text-[11px] text-gray-500">
+                      {priceSources[crypto.id] === 'admin_override'
+                        ? 'Configured price'
+                        : priceSources[crypto.id] === 'coingecko'
+                        ? 'Market rate (CoinGecko)'
+                        : 'Market rate (Quidax)'}
+                    </p>
+                    <p className={`text-xs font-semibold ${(crypto.change ?? 0) >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                      {crypto.change == null ? '24h change N/A' : `${crypto.change >= 0 ? '+' : ''}${crypto.change}% (24h)`}
                     </p>
                   </div>
                 </div>
@@ -517,9 +560,23 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
 
             {/* Trade Amount */}
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-[#1a1a1a]">
-                {activeAction === 'buy' ? 'Amount (₦ Naira)' : `Quantity (${selectedCoin.toUpperCase()})`}
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-[#1a1a1a]">
+                  {activeAction === 'buy' ? 'Amount (₦ Naira)' : `Quantity (${selectedCoin.toUpperCase()})`}
+                </label>
+                {activeAction !== 'buy' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bal = assets.find((a) => a.symbol === selectedCoin)?.balance || 0;
+                      setTradeAmount(String(bal));
+                    }}
+                    className="text-[11px] font-bold text-[#ea580c] hover:underline"
+                  >
+                    Max ({(assets.find((a) => a.symbol === selectedCoin)?.balance || 0).toFixed(4)} {selectedCoin.toUpperCase()})
+                  </button>
+                )}
+              </div>
               <div className="relative">
                 {activeAction === 'buy' && (
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#999] text-sm font-semibold">₦</span>
@@ -527,35 +584,65 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                 <Input
                   type="number"
                   step="any"
-                  placeholder={activeAction === 'buy' ? 'Min ₦1000' : '0.005'}
+                  placeholder={activeAction === 'buy' ? 'Min ₦100' : '0.005'}
                   value={tradeAmount}
                   onChange={(e) => setTradeAmount(e.target.value)}
                   className={`h-12 rounded-xl border-[#e2e2e2] font-semibold text-sm ${activeAction === 'buy' ? 'pl-8' : 'pl-3'}`}
                   required
                 />
               </div>
+              {activeAction === 'buy' && (
+                <div className="flex gap-2 flex-wrap pt-1">
+                  {[5000, 10000, 50000, 100000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setTradeAmount(String(preset))}
+                      className="px-2.5 py-1 rounded-lg bg-[#f5f5f5] hover:bg-orange-50 hover:text-[#ea580c] text-[11px] font-semibold text-[#555] transition-colors"
+                    >
+                      ₦{preset.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Estimated Value display */}
-            {tradeAmount && !isNaN(parseFloat(tradeAmount)) && parseFloat(tradeAmount) > 0 && (
-              <div className="bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl p-3 flex justify-between text-xs">
-                <span className="text-[#666]">Estimated Output</span>
-                <span className="font-bold text-[#1a1a1a]">
-                  {activeAction === 'buy' 
-                    ? `${(parseFloat(tradeAmount) / prices[selectedCoin]).toFixed(6)} ${selectedCoin.toUpperCase()}`
-                    : activeAction === 'sell'
-                      ? `₦${(parseFloat(tradeAmount) * prices[selectedCoin]).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+            {/* Live Rate & Estimated Value display */}
+            {hasPrices && (
+              <div className="bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl p-3 space-y-1.5 text-xs">
+                <div className="flex justify-between text-[#666]">
+                  <span>Applied Rate</span>
+                  <span className="font-semibold text-[#1a1a1a]">
+                    {activeAction === 'buy'
+                      ? `1 ${selectedCoin.toUpperCase()} = ₦${Math.round(buyPrices[selectedCoin]).toLocaleString()}`
+                      : activeAction === 'sell'
+                      ? `1 ${selectedCoin.toUpperCase()} = ₦${Math.round(sellPrices[selectedCoin]).toLocaleString()}`
                       : activeAction === 'swap'
-                        ? `${((parseFloat(tradeAmount) * prices[selectedCoin]) / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`
-                        : `${parseFloat(tradeAmount).toFixed(6)} ${selectedCoin.toUpperCase()}`
-                  }
-                </span>
+                      ? `1 ${selectedCoin.toUpperCase()} = ${(prices[selectedCoin] / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`
+                      : `Network: ${selectedCoin.toUpperCase()}`}
+                  </span>
+                </div>
+                {tradeAmount && !isNaN(parseFloat(tradeAmount)) && parseFloat(tradeAmount) > 0 && (
+                  <div className="flex justify-between pt-1 border-t border-[#e2e2e2]">
+                    <span className="text-[#666]">Estimated Output</span>
+                    <span className="font-bold text-[#ea580c]">
+                      {activeAction === 'buy' 
+                        ? `${(parseFloat(tradeAmount) / buyPrices[selectedCoin]).toFixed(6)} ${selectedCoin.toUpperCase()}`
+                        : activeAction === 'sell'
+                          ? `₦${(parseFloat(tradeAmount) * sellPrices[selectedCoin]).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                          : activeAction === 'swap'
+                            ? `${((parseFloat(tradeAmount) * prices[selectedCoin]) / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`
+                            : `${parseFloat(tradeAmount).toFixed(6)} ${selectedCoin.toUpperCase()}`
+                      }
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
             <Button
               type="submit"
-              disabled={actionLoading}
+              disabled={actionLoading || (activeAction !== 'withdraw' && (!hasPrices || pricesLoading))}
               className="w-full h-12 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98] capitalize"
             >
               {actionLoading ? 'Executing Trade...' : `Confirm ${activeAction} Order`}
@@ -563,6 +650,50 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           </form>
         </div>
       </div>
+
+      {/* Recent Crypto Transactions */}
+      <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-base font-bold text-[#1a1a1a]">Recent Crypto Activity</h3>
+            <p className="text-xs text-[#999]">Your latest crypto buys, sales, swaps, deposits, and withdrawals</p>
+          </div>
+        </div>
+        {cryptoHistory.length === 0 ? (
+          <p className="text-xs text-[#999] text-center py-6">No crypto transactions yet.</p>
+        ) : (
+          <div className="divide-y divide-[#f0f0f0]">
+            {cryptoHistory.map((tx) => (
+              <div key={tx.id} className="py-3 flex items-center justify-between gap-4 text-xs">
+                <div>
+                  <p className="font-bold text-[#1a1a1a] capitalize">{(tx.type || 'crypto').replaceAll('_', ' ')}</p>
+                  <p className="text-[11px] text-[#888] font-mono">{tx.reference || tx.id}</p>
+                </div>
+                <div className="text-right">
+                  <p className="font-bold text-[#1a1a1a]">
+                    {tx.currency === 'NGN' ? `₦${Number(tx.amount || 0).toLocaleString()}` : `${Number(tx.amount || 0)} ${(tx.currency || '').toUpperCase()}`}
+                  </p>
+                  <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                    tx.status === 'completed' ? 'bg-emerald-50 text-emerald-700' :
+                    tx.status === 'failed' ? 'bg-red-50 text-red-700' :
+                    'bg-amber-50 text-amber-700'
+                  }`}>
+                    {tx.status}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={closePinModal}
+        onSuccess={handlePinSuccess}
+        title={pinModalTitle}
+        description={pinModalDescription}
+      />
     </div>
   );
 };

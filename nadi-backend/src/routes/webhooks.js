@@ -1,14 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const axios = require('axios');
 
 const supabase = require('../utils/supabase');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
 
 const FLUTTERWAVE_WEBHOOK_SECRET = process.env.FLUTTERWAVE_WEBHOOK_SECRET;
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
-const MONNIFY_SECRET_KEY = process.env.MONNIFY_SECRET_KEY;
 const QUIDAX_WEBHOOK_SECRET = process.env.QUIDAX_WEBHOOK_SECRET;
 
 // -------------------------------------------------------------
@@ -17,7 +16,7 @@ const QUIDAX_WEBHOOK_SECRET = process.env.QUIDAX_WEBHOOK_SECRET;
 router.post('/flutterwave', async (req, res) => {
   try {
     const signature = req.headers['verif-hash'];
-    if (FLUTTERWAVE_WEBHOOK_SECRET && (!signature || signature !== FLUTTERWAVE_WEBHOOK_SECRET)) {
+    if (!FLUTTERWAVE_WEBHOOK_SECRET || !signature || signature !== FLUTTERWAVE_WEBHOOK_SECRET) {
       logger.warn('Flutterwave webhook signature verification failed');
       return res.status(401).json({ message: 'Invalid signature' });
     }
@@ -42,17 +41,18 @@ router.post('/flutterwave', async (req, res) => {
 
     if (event.event === 'transfer.completed') {
       await handleTransferCompleted(event.data);
-    } else if (event.event === 'charge.completed' || event.data?.status === 'successful') {
+    } else if (event.event === 'charge.completed') {
       await handleChargeCompleted(event.data, 'flutterwave');
     }
 
     if (eventId) {
-      await supabase.from('idempotency_keys').insert({
+      const { error: recordError } = await supabase.from('idempotency_keys').insert({
         event_id: String(eventId),
         event_type: event.event || 'charge.completed',
         reference: event.data?.tx_ref || event.data?.reference || String(eventId),
         payload: event
-      }).catch(err => logger.warn('Failed to record idempotency key:', err));
+      });
+      if (recordError && recordError.code !== '23505') throw recordError;
     }
 
     res.status(200).json({ received: true });
@@ -63,224 +63,42 @@ router.post('/flutterwave', async (req, res) => {
 });
 
 // -------------------------------------------------------------
-// 2. PAYSTACK WEBHOOK
-// -------------------------------------------------------------
-router.post('/paystack', async (req, res) => {
-  try {
-    const signature = req.headers['x-paystack-signature'];
-    if (PAYSTACK_SECRET_KEY) {
-      const hash = crypto.createHmac('sha512', PAYSTACK_SECRET_KEY)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-
-      if (hash !== signature) {
-        logger.warn('Paystack webhook signature mismatch');
-        return res.status(401).json({ message: 'Invalid signature' });
-      }
-    }
-
-    const event = req.body;
-    const eventId = `paystack_${event.data?.id || event.data?.reference || Date.now()}`;
-
-    logger.info(`Paystack webhook received: ${event.event} (${eventId})`);
-
-    const { data: existingKey } = await supabase
-      .from('idempotency_keys')
-      .select('id')
-      .eq('event_id', eventId)
-      .maybeSingle();
-
-    if (existingKey) {
-      logger.info(`Duplicate Paystack event skipped: ${eventId}`);
-      return res.status(200).json({ received: true, skipped: true });
-    }
-
-    const data = event.data || {};
-
-    if (event.event === 'charge.success') {
-      const amountNaira = (data.amount || 0) / 100;
-      await handleChargeCompleted({
-        tx_ref: data.reference,
-        amount: amountNaira,
-        customer: data.customer,
-        id: data.id
-      }, 'paystack');
-    } else if (event.event === 'transfer.success') {
-      await handleTransferCompleted({
-        reference: data.reference,
-        status: 'SUCCESSFUL',
-        complete_status: 'SUCCESSFUL'
-      });
-    } else if (event.event === 'transfer.failed' || event.event === 'transfer.reversed') {
-      await handleTransferCompleted({
-        reference: data.reference,
-        status: 'FAILED',
-        complete_status: data.reason || 'Transfer failed on Paystack'
-      });
-    }
-
-    await supabase.from('idempotency_keys').insert({
-      event_id: eventId,
-      event_type: event.event,
-      reference: data.reference || eventId,
-      payload: event
-    }).catch(err => logger.warn('Failed to save idempotency key:', err));
-
-    res.status(200).json({ received: true });
-  } catch (error) {
-    logger.error('Paystack webhook error:', error);
-    res.status(500).json({ message: error.message });
-  }
-});
-
-// -------------------------------------------------------------
-// 3. MONNIFY WEBHOOK
-// -------------------------------------------------------------
-router.post('/monnify', async (req, res) => {
-  try {
-    const signature = req.headers['monnify-signature'];
-    if (MONNIFY_SECRET_KEY && signature) {
-      const computedHash = crypto.createHash('sha512')
-        .update(MONNIFY_SECRET_KEY + '|' + JSON.stringify(req.body))
-        .digest('hex');
-
-      if (computedHash !== signature) {
-        logger.warn('Monnify webhook signature mismatch');
-        return res.status(401).json({ message: 'Invalid signature' });
-      }
-    }
-
-    const event = req.body;
-    const eventType = event.eventType;
-    const data = event.eventData || {};
-    const eventId = `monnify_${data.transactionReference || data.paymentReference || Date.now()}`;
-
-    logger.info(`Monnify webhook received: ${eventType} (${eventId})`);
-
-    const { data: existingKey } = await supabase
-      .from('idempotency_keys')
-      .select('id')
-      .eq('event_id', eventId)
-      .maybeSingle();
-
-    if (existingKey) {
-      return res.status(200).json({ received: true, skipped: true });
-    }
-
-    if (eventType === 'SUCCESSFUL_TRANSACTION') {
-      await handleChargeCompleted({
-        tx_ref: data.paymentReference || data.transactionReference,
-        amount: parseFloat(data.amountPaid || data.amount || 0),
-        customer: { email: data.customer?.email },
-        id: data.transactionReference
-      }, 'monnify');
-    } else if (eventType === 'SUCCESSFUL_DISBURSEMENT') {
-      await handleTransferCompleted({
-        reference: data.reference,
-        status: 'SUCCESSFUL',
-        complete_status: 'SUCCESSFUL'
-      });
-    } else if (eventType === 'FAILED_DISBURSEMENT') {
-      await handleTransferCompleted({
-        reference: data.reference,
-        status: 'FAILED',
-        complete_status: data.comment || 'Disbursement failed on Monnify'
-      });
-    }
-
-    await supabase.from('idempotency_keys').insert({
-      event_id: eventId,
-      event_type: eventType || 'collection',
-      reference: data.paymentReference || eventId,
-      payload: event
-    }).catch(err => logger.warn('Failed to save idempotency key:', err));
-
-    res.status(200).json({ received: true });
-  } catch (error) {
-    logger.error('Monnify webhook error:', error);
-    res.status(500).json({ message: error.message });
-  }
-});
-
-// -------------------------------------------------------------
 // 4. QUIDAX CRYPTO WEBHOOK
 // -------------------------------------------------------------
 router.post('/quidax', async (req, res) => {
   try {
     const signature = req.headers['quidax-signature'] || req.headers['x-quidax-signature'];
-    if (QUIDAX_WEBHOOK_SECRET && signature) {
-      const hash = crypto.createHmac('sha512', QUIDAX_WEBHOOK_SECRET)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-
-      if (hash !== signature) {
-        logger.warn('Quidax webhook signature mismatch');
-        return res.status(401).json({ message: 'Invalid signature' });
-      }
+    if (!QUIDAX_WEBHOOK_SECRET || !signature || !Buffer.isBuffer(req.rawBody)) {
+      return res.status(401).json({ message: 'Webhook verification required' });
+    }
+    const sections = typeof signature === 'string' ? signature.split(',').map(part => part.trim().split('=')) : [];
+    const timestamp = sections[0]?.[1];
+    const digest = sections[1]?.[1];
+    if (!/^\d+$/.test(timestamp || '') || !/^[a-f0-9]{64}$/i.test(digest || '')) {
+      return res.status(401).json({ message: 'Invalid signature' });
+    }
+    const hash = crypto.createHmac('sha256', QUIDAX_WEBHOOK_SECRET)
+      .update(timestamp + '.').update(req.rawBody).digest('hex');
+    if (!crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(digest.toLowerCase()))) {
+      return res.status(401).json({ message: 'Invalid signature' });
     }
 
     const event = req.body;
     const eventType = event.event;
     const data = event.data || {};
-    const eventId = `quidax_${data.id || data.txid || Date.now()}`;
-
-    logger.info(`Quidax crypto webhook received: ${eventType} (${eventId})`);
-
     if (eventType === 'deposit.confirmed' || eventType === 'deposit.successful') {
-      const cryptoSymbol = (data.currency || 'btc').toLowerCase();
-      const cryptoAmount = parseFloat(data.amount || 0);
-      const recipientAddress = data.recipient?.address || data.address;
-
-      const { data: userProfile } = await supabase
-        .from('users')
-        .select('id, email, first_name, preferences')
-        .or(`preferences->cryptoAddresses->${cryptoSymbol}->>address.eq.${recipientAddress},id.eq.${data.user?.id || ''}`)
-        .maybeSingle();
-
-      if (userProfile && cryptoAmount > 0) {
-        const { data: wallet } = await supabase
-          .from('wallets')
-          .select('*')
-          .eq('user_id', userProfile.id)
-          .maybeSingle();
-
-        if (wallet) {
-          const currentCryptoBalances = wallet.crypto_balances || [];
-          const existingIdx = currentCryptoBalances.findIndex(b => b.symbol.toLowerCase() === cryptoSymbol);
-          let newBalances = [...currentCryptoBalances];
-
-          if (existingIdx >= 0) {
-            newBalances[existingIdx].balance = parseFloat(newBalances[existingIdx].balance || 0) + cryptoAmount;
-          } else {
-            newBalances.push({ symbol: cryptoSymbol, balance: cryptoAmount });
-          }
-
-          await supabase
-            .from('wallets')
-            .update({ crypto_balances: newBalances, updated_at: new Date().toISOString() })
-            .eq('id', wallet.id);
-
-          const ref = `CRY-DEP-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
-          await supabase.from('transactions').insert({
-            user_id: userProfile.id,
-            category: 'crypto',
-            type: 'crypto_deposit',
-            amount: 0,
-            status: 'completed',
-            reference: ref,
-            description: `Received ${cryptoAmount} ${cryptoSymbol.toUpperCase()} on blockchain`,
-            metadata: { cryptoSymbol, cryptoAmount, txHash: data.txid || data.hash }
-          });
-
-          await createNotification({
-            user: userProfile.id,
-            type: 'transaction',
-            title: 'Crypto Deposit Confirmed',
-            message: `Your deposit of ${cryptoAmount} ${cryptoSymbol.toUpperCase()} has been confirmed and credited.`,
-            channels: { inApp: true, email: true, sms: true }
-          }).catch(err => logger.error('Notification error:', err));
-        }
+      const symbol = String(data.currency || '').toLowerCase();
+      const amount = Number(data.amount);
+      const providerUserId = data.user?.id;
+      const depositId = data.id;
+      if (!['btc', 'eth', 'usdt'].includes(symbol) || !Number.isFinite(amount) || amount <= 0 || !providerUserId || !depositId) {
+        return res.status(400).json({ message: 'Invalid deposit event' });
       }
+      const { data: result, error } = await supabase.rpc('process_crypto_deposit', {
+        p_provider_user_id: String(providerUserId), p_deposit_id: String(depositId),
+        p_symbol: symbol, p_amount: amount, p_hash: data.txid || data.hash || null
+      });
+      if (error || !result?.success) throw error || new Error('Deposit could not be reconciled');
     } else if (eventType === 'withdraw.confirmed' || eventType === 'withdraw.successful') {
       const providerRef = String(data.id);
       await supabase
@@ -291,7 +109,9 @@ router.post('/quidax', async (req, res) => {
           updated_at: new Date().toISOString()
         })
         .eq('provider->>reference', providerRef)
-        .neq('status', 'completed');
+        .eq('provider->>name', 'quidax')
+        .eq('type', 'withdrawal')
+        .in('status', ['pending', 'processing']);
     }
 
     res.status(200).json({ received: true });
@@ -307,6 +127,7 @@ router.post('/quidax', async (req, res) => {
 async function handleTransferCompleted(data) {
   const { reference, status, complete_status } = data;
   const isSuccess = status === 'SUCCESSFUL' || complete_status === 'SUCCESSFUL';
+  if (!isSuccess && status !== 'FAILED' && complete_status !== 'FAILED') return;
 
   logger.info(`Transfer webhook status for ${reference}: ${status} (success: ${isSuccess})`);
 
@@ -319,7 +140,8 @@ async function handleTransferCompleted(data) {
         updated_at: new Date().toISOString()
       })
       .eq('reference', reference)
-      .neq('status', 'completed')
+      .eq('type', 'withdrawal')
+      .in('status', ['pending', 'processing'])
       .select()
       .maybeSingle();
 
@@ -343,8 +165,8 @@ async function handleTransferCompleted(data) {
     .from('transactions')
     .select('*')
     .eq('reference', reference)
-    .neq('status', 'failed')
-    .neq('status', 'reversed')
+    .eq('type', 'withdrawal')
+    .in('status', ['pending', 'processing'])
     .maybeSingle();
 
   if (!transaction) return;
@@ -369,31 +191,25 @@ async function handleTransferCompleted(data) {
 }
 
 async function handleChargeCompleted(data, providerName = 'flutterwave') {
-  const { tx_ref, amount, customer, id } = data;
-
-  let userId = null;
-  const { data: tx } = await supabase
-    .from('transactions')
-    .select('user_id')
-    .eq('reference', tx_ref)
-    .maybeSingle();
-
-  if (tx) {
-    userId = tx.user_id;
-  } else if (customer?.email) {
-    const { data: user } = await supabase
-      .from('users')
-      .select('id')
-      .eq('email', customer.email)
-      .maybeSingle();
-
-    if (user) userId = user.id;
+  if (!data?.id || !process.env.FLUTTERWAVE_SECRET_KEY) throw new Error('Payment verification unavailable');
+  const verified = await axios.get(`https://api.flutterwave.com/v3/transactions/${encodeURIComponent(data.id)}/verify`, {
+    headers: { Authorization: `Bearer ${process.env.FLUTTERWAVE_SECRET_KEY}` }, timeout: 15000
+  });
+  const payment = verified.data?.data;
+  if (verified.data?.status !== 'success' || payment?.status !== 'successful' || payment.currency !== 'NGN'
+      || payment.tx_ref !== data.tx_ref || String(payment.id) !== String(data.id)) {
+    throw new Error('Payment verification failed');
   }
-
-  if (!userId) {
-    logger.warn(`User not found for charge: ${customer?.email || tx_ref}`);
-    return;
+  const { tx_ref, amount, id } = payment;
+  const { data: tx, error: lookupError } = await supabase.from('transactions').select('*')
+    .eq('reference', tx_ref).maybeSingle();
+  if (lookupError) throw lookupError;
+  if (!tx || tx.type !== 'deposit' || tx.direction !== 'credit' || tx.currency !== 'NGN'
+      || Number(tx.amount) !== Number(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0
+      || !['pending', 'processing', 'completed'].includes(tx.status)) {
+    throw new Error('Payment does not match an initialized wallet deposit');
   }
+  const userId = tx.user_id;
 
   const { data: result, error } = await supabase.rpc('execute_wallet_deposit', {
     p_user_id: userId,
@@ -417,6 +233,51 @@ async function handleChargeCompleted(data, providerName = 'flutterwave') {
       relatedTo: { table: 'transactions', id: result.tx_id },
       channels: { inApp: true, email: true, sms: true }
     }).catch(err => logger.error('Webhook notification error:', err));
+
+    // Automatic one-time referral bonus payout on first qualifying deposit (>= NGN 1,000)
+    if (Number(amount) >= 1000) {
+      try {
+        const { data: depositor } = await supabase
+          .from('users')
+          .select('id, first_name, referred_by, preferences')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (depositor?.referred_by && !depositor?.preferences?.referralRewarded) {
+          const bonusAmount = 500;
+          const bonusRef = `REF-BONUS-${String(userId).slice(0, 8)}-${Date.now()}`;
+          const { data: bonusRes, error: bonusErr } = await supabase.rpc('execute_wallet_credit', {
+            p_user_id: depositor.referred_by,
+            p_amount: bonusAmount,
+            p_ref: bonusRef,
+            p_type: 'referral_bonus',
+            p_category: 'wallet',
+            p_description: `Referral Bonus for ${depositor.first_name || 'invited user'}`,
+            p_details: { referredUserId: userId }
+          });
+
+          if (!bonusErr && bonusRes?.success) {
+            await supabase
+              .from('users')
+              .update({
+                preferences: { ...(depositor.preferences || {}), referralRewarded: true },
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', userId);
+
+            await createNotification({
+              user: depositor.referred_by,
+              type: 'wallet',
+              title: 'Referral Bonus Credited!',
+              message: `You earned ₦${bonusAmount.toLocaleString()} because your referral funded their Nadi wallet.`,
+              relatedTo: { table: 'transactions', id: bonusRes.tx_id }
+            }).catch(() => undefined);
+          }
+        }
+      } catch (refErr) {
+        logger.warn('Referral bonus processing skipped:', refErr.message);
+      }
+    }
   }
 }
 

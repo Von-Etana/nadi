@@ -69,7 +69,7 @@ class QuidaxService {
 
       // 2. Call Quidax to create sub-user
       try {
-        const createResponse = await this.client.post('/subusers', {
+        const createResponse = await this.client.post('/users', {
           email: email.toLowerCase(),
           first_name: firstName || 'Nadi',
           last_name: lastName || 'User'
@@ -85,7 +85,7 @@ class QuidaxService {
         // If email is already taken / user exists in Quidax, fetch subusers list to locate ID
         if (status === 422 || msg.includes('taken') || msg.includes('exists')) {
           logger.info(`Sub-user already exists in Quidax for email: ${email}. Querying list...`);
-          const listResponse = await this.client.get('/subusers');
+          const listResponse = await this.client.get('/users');
           const matchingSubuser = (listResponse.data?.data || []).find(
             s => s.email.toLowerCase() === email.toLowerCase()
           );
@@ -97,14 +97,16 @@ class QuidaxService {
         if (!quidaxUserId) throw createError;
       }
 
+      if (!quidaxUserId) throw new Error('Provider did not return a customer identifier');
       // 3. Save quidaxUserId to preferences in DB
       const preferences = userProfile?.preferences || {};
       preferences.quidaxUserId = quidaxUserId;
 
-      await supabase
+      const { error: saveError } = await supabase
         .from('users')
         .update({ preferences })
         .eq('id', userId);
+      if (saveError) throw saveError;
 
       logger.info(`Registered Quidax sub-user ID ${quidaxUserId} for Nadi User ${userId}`);
       return quidaxUserId;
@@ -165,7 +167,7 @@ class QuidaxService {
     const generated = this.normalizeApiData(generateRes);
     const generatedAddress = this.extractAddress(generated);
     
-    if (generateRes.data?.status === 'success' || generated) {
+    if (generateRes.data?.status === 'success') {
       return {
         address: generatedAddress,
         network: generated?.network || generated?.currency || coin,
@@ -182,34 +184,95 @@ class QuidaxService {
   }
 
   /**
-   * Fetch live currency conversion rates for NGN trading pairs
+   * Fetch live currency conversion rates for NGN/USD & 24h change
+   */
+  async getCoinGeckoRates() {
+    const res = await axios.get('https://api.coingecko.com/api/v3/simple/price', {
+      params: {
+        ids: 'bitcoin,ethereum,tether',
+        vs_currencies: 'ngn,usd',
+        include_24hr_change: 'true'
+      },
+      timeout: 10000
+    });
+    const d = res.data || {};
+    const rates = {
+      btc: Number(d.bitcoin?.ngn),
+      eth: Number(d.ethereum?.ngn),
+      usdt: Number(d.tether?.ngn),
+      meta: {
+        btc: { usd: Number(d.bitcoin?.usd) || null, change24h: Number.isFinite(Number(d.bitcoin?.ngn_24h_change)) ? Number(Number(d.bitcoin.ngn_24h_change).toFixed(2)) : null },
+        eth: { usd: Number(d.ethereum?.usd) || null, change24h: Number.isFinite(Number(d.ethereum?.ngn_24h_change)) ? Number(Number(d.ethereum.ngn_24h_change).toFixed(2)) : null },
+        usdt: { usd: Number(d.tether?.usd) || null, change24h: Number.isFinite(Number(d.tether?.ngn_24h_change)) ? Number(Number(d.tether.ngn_24h_change).toFixed(2)) : null }
+      },
+      source: 'coingecko'
+    };
+    if (![rates.btc, rates.eth, rates.usdt].every(r => Number.isFinite(r) && r > 0)) {
+      throw new Error('CoinGecko returned incomplete market rates');
+    }
+    return rates;
+  }
+
+  /**
+   * Fetch live currency conversion rates for NGN trading pairs (Quidax primary, CoinGecko fallback)
    */
   async getLiveRates() {
-    this.ensureConfigured();
+    let quidaxRates = null;
+    if (this.apiKey) {
+      try {
+        const res = await this.client.get('/markets/tickers');
+        const tickers = this.normalizeApiData(res) || {};
+        const getLast = (pair) => {
+          const ticker = tickers[pair]?.ticker || tickers[pair];
+          const value = ticker?.last || ticker?.price || ticker?.close || ticker?.sell || ticker?.buy;
+          return Number(value);
+        };
+        const getChange = (pair) => {
+          const ticker = tickers[pair]?.ticker || tickers[pair];
+          const open = Number(ticker?.open);
+          const last = Number(ticker?.last || ticker?.price);
+          if (Number.isFinite(open) && open > 0 && Number.isFinite(last) && last > 0) {
+            return Number((((last - open) / open) * 100).toFixed(2));
+          }
+          return null;
+        };
+
+        const rates = {
+          btc: getLast('btcngn'),
+          eth: getLast('ethngn'),
+          usdt: getLast('usdtngn'),
+          meta: {
+            btc: { usd: null, change24h: getChange('btcngn') },
+            eth: { usd: null, change24h: getChange('ethngn') },
+            usdt: { usd: null, change24h: getChange('usdtngn') }
+          },
+          source: 'quidax'
+        };
+
+        if ([rates.btc, rates.eth, rates.usdt].every(rate => Number.isFinite(rate) && rate > 0)) {
+          quidaxRates = rates;
+        }
+      } catch (err) {
+        logger.warn(`Quidax getLiveRates unavailable, falling back to CoinGecko: ${err.message}`);
+      }
+    }
 
     try {
-      const res = await this.client.get('/markets/tickers');
-      const tickers = this.normalizeApiData(res) || {};
-      const getLast = (pair) => {
-        const ticker = tickers[pair]?.ticker || tickers[pair];
-        const value = ticker?.last || ticker?.price || ticker?.close || ticker?.sell || ticker?.buy;
-        return Number(value);
-      };
-
-      const rates = {
-        btc: getLast('btcngn'),
-        eth: getLast('ethngn'),
-        usdt: getLast('usdtngn')
-      };
-
-      if (!rates.btc || !rates.eth || !rates.usdt) {
-        throw new Error('Quidax returned incomplete market rates');
+      const cgRates = await this.getCoinGeckoRates();
+      if (quidaxRates) {
+        for (const sym of ['btc', 'eth', 'usdt']) {
+          quidaxRates.meta[sym].usd = cgRates.meta[sym].usd;
+          if (quidaxRates.meta[sym].change24h === null) {
+            quidaxRates.meta[sym].change24h = cgRates.meta[sym].change24h;
+          }
+        }
+        return quidaxRates;
       }
-
-      return rates;
-    } catch (err) {
-      logger.error(`Quidax getLiveRates error: ${err.message}`);
-      throw new Error(err.message || 'Failed to retrieve Quidax rates');
+      return cgRates;
+    } catch (cgErr) {
+      if (quidaxRates) return quidaxRates;
+      logger.error(`All crypto rate providers failed: ${cgErr.message}`);
+      throw new Error('Failed to retrieve live crypto rates');
     }
   }
 

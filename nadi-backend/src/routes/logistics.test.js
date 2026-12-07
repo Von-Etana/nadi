@@ -217,7 +217,7 @@ describe('Logistics Router Test Suite', () => {
         if (table !== 'logistics_orders') return {};
         return {
           select: jest.fn(() => ({ eq: jest.fn(() => ({ maybeSingle })) })),
-          update: jest.fn(() => ({ eq: updateEq }))
+          update: jest.fn(() => ({ eq: jest.fn(() => ({ eq: jest.fn(() => ({ select: jest.fn(() => ({ maybeSingle: updateEq })) })) })) }))
         };
       });
 
@@ -280,7 +280,7 @@ describe('Logistics Router Test Suite', () => {
         if (table !== 'logistics_orders') return {};
         return {
           select: jest.fn(() => ({ eq: jest.fn(() => ({ maybeSingle })) })),
-          update: jest.fn(() => ({ eq: updateEq }))
+          update: jest.fn(() => ({ eq: jest.fn(() => ({ eq: jest.fn(() => ({ select: jest.fn(() => ({ maybeSingle: updateEq })) })) })) }))
         };
       });
 

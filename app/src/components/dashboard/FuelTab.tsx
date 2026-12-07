@@ -12,6 +12,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fuelApi } from '@/services/api';
+import { TransactionPinModal } from '@/components/TransactionPinModal';
+import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 
 type FuelPrices = {
   pms: number;
@@ -45,6 +47,7 @@ export const FuelTab = () => {
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [notes, setNotes] = useState('');
+  const [scheduledDate, setScheduledDate] = useState('');
   const [submitLoading, setSubmitLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -109,6 +112,51 @@ export const FuelTab = () => {
     };
   };
 
+  const {
+    pinModalOpen,
+    pinModalTitle,
+    pinModalDescription,
+    requestPin,
+    handlePinSuccess,
+    closePinModal
+  } = usePinConfirmation();
+
+  const executePlaceOrder = async () => {
+    const qty = parseFloat(quantity);
+    try {
+      setSubmitLoading(true);
+      setError(null);
+      setSuccess(null);
+
+      const res = await fuelApi.createOrder({
+        type: orderType,
+        subtype: orderType === 'fuel' ? fuelType : cylinderSize,
+        quantity: qty,
+        deliveryAddress: deliveryAddress.trim(),
+        phoneNumber: phoneNumber.trim(),
+        priority: 'normal',
+        scheduledDate: scheduledDate ? new Date(scheduledDate).toISOString() : undefined,
+        customerNotes: notes.trim() || undefined
+      });
+
+      if (res.data?.success) {
+        setSuccess(`Order placed successfully. Reference: ${res.data.order?.order_number || res.data.order?.id || 'pending'}`);
+        setQuantity(orderType === 'fuel' ? '10' : '1');
+        setDeliveryAddress('');
+        setPhoneNumber('');
+        setNotes('');
+        setScheduledDate('');
+        fetchOrders();
+      } else {
+        setError(res.error || 'Failed to place delivery order. Check your wallet balance.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Order failed');
+    } finally {
+      setSubmitLoading(false);
+    }
+  };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     const qty = parseFloat(quantity);
@@ -125,36 +173,10 @@ export const FuelTab = () => {
       return;
     }
 
-    try {
-      setSubmitLoading(true);
-      setError(null);
-      setSuccess(null);
-
-      const res = await fuelApi.createOrder({
-        type: orderType,
-        subtype: orderType === 'fuel' ? fuelType : cylinderSize,
-        quantity: qty,
-        deliveryAddress: deliveryAddress.trim(),
-        phoneNumber: phoneNumber.trim(),
-        priority: 'normal',
-        customerNotes: notes.trim() || undefined
-      });
-
-      if (res.data?.success) {
-        setSuccess(`Order placed successfully. Reference: ${res.data.order?.order_number || res.data.order?.id || 'pending'}`);
-        setQuantity(orderType === 'fuel' ? '10' : '1');
-        setDeliveryAddress('');
-        setPhoneNumber('');
-        setNotes('');
-        fetchOrders();
-      } else {
-        setError(res.error || 'Failed to place delivery order. Check your wallet balance.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Order failed');
-    } finally {
-      setSubmitLoading(false);
-    }
+    await requestPin(executePlaceOrder, {
+      title: 'Authorize Fuel / Gas Order',
+      description: `Enter your 4-digit PIN to pay ${formatCurrency(total)}`
+    });
   };
 
   const { subtotal, deliveryFee, total } = calculateTotal();
@@ -299,6 +321,16 @@ export const FuelTab = () => {
               <Input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className="h-12 rounded-xl border-[#e2e2e2]" />
             </div>
 
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-[#1a1a1a]">Schedule Delivery Date &amp; Time (Optional — leave blank for instant dispatch)</label>
+              <Input
+                type="datetime-local"
+                value={scheduledDate}
+                onChange={(e) => setScheduledDate(e.target.value)}
+                className="h-12 rounded-xl border-[#e2e2e2]"
+              />
+            </div>
+
             <div className="bg-[#fcfcfc] border border-[#e2e2e2] rounded-xl p-4 space-y-2 text-xs">
               <div className="flex justify-between text-[#666]">
                 <span>Product Subtotal</span>
@@ -375,6 +407,14 @@ export const FuelTab = () => {
           )}
         </div>
       </div>
+
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={closePinModal}
+        onSuccess={handlePinSuccess}
+        title={pinModalTitle}
+        description={pinModalDescription}
+      />
     </div>
   );
 };

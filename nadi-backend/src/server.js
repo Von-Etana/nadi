@@ -167,15 +167,44 @@ app.use('/api/v1/wallet/transfer', financialLimiter);
 app.use('/api/v1/wallet/withdraw', financialLimiter);
 
 // ==============================
+// Maintenance Mode Guardrail (15s cache)
+// ==============================
+let maintenanceCache = { active: false, expiresAt: 0 };
+async function maintenanceGuard(req, res, next) {
+  try {
+    if (Date.now() > maintenanceCache.expiresAt) {
+      const result = await supabase
+        .from('operational_settings')
+        .select('value')
+        .eq('key', 'platform')
+        .maybeSingle();
+      maintenanceCache = {
+        active: result?.data?.value?.maintenanceMode === true,
+        expiresAt: Date.now() + 15000
+      };
+    }
+    if (maintenanceCache.active) {
+      return res.status(503).json({
+        success: false,
+        message: 'Platform is currently under maintenance. Please check back shortly.'
+      });
+    }
+  } catch {
+    // Do not block requests if settings lookup fails
+  }
+  next();
+}
+
+// ==============================
 // API Routes
 // ==============================
 app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1/wallet', walletRoutes);
-app.use('/api/v1/utilities', utilitiesRoutes);
-app.use('/api/v1/giftcards', giftcardRoutes);
-app.use('/api/v1/crypto', cryptoRoutes);
-app.use('/api/v1/logistics', logisticsRoutes);
-app.use('/api/v1/fuel', fuelRoutes);
+app.use('/api/v1/wallet', maintenanceGuard, walletRoutes);
+app.use('/api/v1/utilities', maintenanceGuard, utilitiesRoutes);
+app.use('/api/v1/giftcards', maintenanceGuard, giftcardRoutes);
+app.use('/api/v1/crypto', maintenanceGuard, cryptoRoutes);
+app.use('/api/v1/logistics', maintenanceGuard, logisticsRoutes);
+app.use('/api/v1/fuel', maintenanceGuard, fuelRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/support', supportRoutes);
 app.use('/api/v1/admin', adminRoutes);
@@ -278,6 +307,12 @@ io.use(async (socket, next) => {
       return next(new Error('Invalid or expired token'));
     }
     
+    const { data: profile, error: profileError } = await supabase.from('users')
+      .select('is_active,two_factor_auth').eq('id', authUser.id).maybeSingle();
+    if (profileError || !profile?.is_active || (profile.two_factor_auth?.enabled &&
+        !await require('./services/mfaSession').hasVerifiedSession(token, authUser.id))) {
+      return next(new Error('Please sign in again'));
+    }
     socket.userId = authUser.id;
     next();
   } catch (err) {

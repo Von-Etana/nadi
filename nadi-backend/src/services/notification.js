@@ -28,20 +28,30 @@ function isQuietHours(quietHoursConfig) {
 // Create notification
 const createNotification = async ({
   user,
+  user_id,
   type,
   title,
   message,
   relatedTo,
+  related_to,
   action,
   channels = { inApp: true },
   priority = 'normal'
 }) => {
   try {
+    const targetUserId = typeof user === 'object' ? user?.id : (user || user_id);
+    const targetRelated = relatedTo || related_to;
+
+    if (!targetUserId) {
+      logger.warn('createNotification called without a valid target user ID');
+      return { success: false, error: 'Missing target user ID' };
+    }
+
     // Get user preferences
     const { data: preferences } = await supabase
       .from('notification_preferences')
       .select('*')
-      .eq('user_id', user)
+      .eq('user_id', targetUserId)
       .maybeSingle();
     
     // Check quiet hours — suppress non-inApp channels during quiet hours
@@ -54,11 +64,11 @@ const createNotification = async ({
       await supabase
         .from('notifications')
         .insert({
-          user_id: user,
+          user_id: targetUserId,
           type,
           title,
           message,
-          related_to: relatedTo,
+          related_to: targetRelated,
           action,
           channels,
           priority
@@ -73,12 +83,12 @@ const createNotification = async ({
     if ((channels.email && emailPref) || (channels.sms && smsPref)) {
       const { data: userRecord } = await supabase
         .from('users')
-        .select('email', 'phone')
-        .eq('id', user)
+        .select('email, phone')
+        .eq('id', targetUserId)
         .maybeSingle();
 
       if (userRecord) {
-        if (channels.email && emailPref) {
+        if (channels.email && emailPref && userRecord.email) {
           await sendEmail({
             to: userRecord.email,
             subject: title,
@@ -87,7 +97,7 @@ const createNotification = async ({
           }).catch(err => logger.error('Email notification failed:', err));
         }
 
-        if (channels.sms && smsPref) {
+        if (channels.sms && smsPref && userRecord.phone) {
           await sendSMS({
             to: userRecord.phone,
             message: `${title}: ${message}`

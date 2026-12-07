@@ -54,7 +54,7 @@ function App() {
               <Route
                 path="/driver"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['driver', 'admin', 'super_admin']}>
                     <DriverPortal />
                   </ProtectedRoute>
                 }

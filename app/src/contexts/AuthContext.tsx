@@ -15,6 +15,9 @@ export interface User {
   isEmailVerified: boolean;
   isPhoneVerified: boolean;
   kycStatus: string;
+  bvnVerified?: boolean;
+  hasBvn?: boolean;
+  kycDocuments?: any[];
   twoFactorEnabled: boolean;
   referralCode: string;
   avatar?: string;
@@ -90,28 +93,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isLoading: true,
   });
   const isResettingRef = useRef(false);
+  const resetPromise = useRef<Promise<void> | null>(null);
+  const authVersion = useRef(0);
 
   const clearLocalAuthState = useCallback(() => {
+    authVersion.current += 1;
     clearCachedAuthStorage();
     httpClient.clearToken();
     setState(signedOutState);
   }, []);
 
-  const clearAuthState = useCallback(async () => {
-    if (isResettingRef.current) {
-      clearLocalAuthState();
-      return;
-    }
-
-    isResettingRef.current = true;
+  const clearAuthState = useCallback(() => {
     clearLocalAuthState();
-
-    try {
-      await withTimeout(supabase.auth.signOut(), 3000).catch(() => undefined);
-    } finally {
+    if (resetPromise.current) return resetPromise.current;
+    isResettingRef.current = true;
+    resetPromise.current = withTimeout(supabase.auth.signOut({ scope: 'local' }), 3000)
+      .then(() => undefined).catch(() => undefined).finally(() => {
       isResettingRef.current = false;
       clearLocalAuthState();
-    }
+      resetPromise.current = null;
+    });
+    return resetPromise.current;
   }, [clearLocalAuthState]);
 
   const clearAuthFromEvent = useCallback(() => {
@@ -120,101 +122,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Helper to fetch user profile via API using the given token
   const fetchProfile = useCallback(async (token: string): Promise<User> => {
-    // Set token on httpClient temporarily for this request
-    httpClient.setToken(token);
-    const response = await withTimeout(httpClient.get<{ user: User }>('/auth/profile'), 8000);
+    const response = await withTimeout(httpClient.getWithToken<{ user: User }>('/auth/profile', token), 8000);
     if (response.error || !response.data?.user) {
       throw new Error(response.error || 'Failed to fetch user profile');
     }
     return response.data.user;
   }, []);
 
-  // Restore session from Supabase Client
   useEffect(() => {
-    // Timeout fallback: if session restore takes > 5s (e.g. slow network),
-    // clear auth so the UI doesn't stay frozen on a blank loading state.
-    const timeoutId = setTimeout(() => {
-      setState(prev => {
-        if (prev.isLoading) {
-          console.warn('Session restore timed out - clearing auth state.');
-          clearCachedAuthStorage();
-          httpClient.clearToken();
-          return signedOutState;
-        }
-        return prev;
-      });
-    }, 5000);
-
-    const restoreSession = async () => {
+    let disposed = false;
+    const applySession = async (session: { access_token: string } | null, version: number) => {
+      if (disposed || version !== authVersion.current || isResettingRef.current) return;
+      if (!session) {
+        clearAuthFromEvent();
+        return;
+      }
       try {
-        // Use getUser() for SERVER-SIDE validation, NOT getSession() which
-        // only reads from localStorage cache and can return stale/invalid sessions.
-        const { data: { user: authUser }, error: authError } = await withTimeout(supabase.auth.getUser(), 8000);
-        
-        if (authError || !authUser) {
-          await clearAuthState();
-          return;
-        }
-
-        // We have a valid authenticated user — now get the session for the access token
-        const { data: { session } } = await withTimeout(supabase.auth.getSession(), 8000);
-        if (!session) {
-          await clearAuthState();
-          return;
-        }
-
-        const userProfile = await fetchProfile(session.access_token);
-        setState({
-          user: userProfile,
-          token: session.access_token,
-          isAuthenticated: true,
-          isLoading: false,
-        });
-      } catch (error) {
-        console.error('Failed to restore auth session:', error);
-        await clearAuthState();
-      } finally {
-        clearTimeout(timeoutId);
+        const profile = await fetchProfile(session.access_token);
+        if (disposed || version !== authVersion.current || isResettingRef.current) return;
+        httpClient.setToken(session.access_token);
+        setState({ user: profile, token: session.access_token, isAuthenticated: true, isLoading: false });
+      } catch {
+        if (!disposed && version === authVersion.current) await clearAuthState();
       }
     };
+    const initialVersion = ++authVersion.current;
+    const timer = setTimeout(() => {
+      if (!disposed && authVersion.current === initialVersion) void clearAuthState();
+    }, 10000);
+    void withTimeout(supabase.auth.getSession()).then(({ data }) => {
+      return applySession(data.session, initialVersion);
+    }).catch(() => {
+      if (!disposed && authVersion.current === initialVersion) void clearAuthState();
+    }).finally(() => clearTimeout(timer));
 
-    restoreSession();
-
-    // Listen to Auth State changes (including token auto-refreshes)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session) {
-        // IMPORTANT: Do NOT set isAuthenticated until profile is successfully fetched.
-        // Only update the token in state; the profile fetch below determines auth status.
-        httpClient.setToken(session.access_token);
-
-        // Validate the session server-side before trusting it
-        const { data: { user: authUser }, error: authError } = await withTimeout(supabase.auth.getUser(), 8000);
-        if (authError || !authUser) {
-          console.warn('Auth state change with invalid user, clearing state');
-          clearAuthFromEvent();
-          return;
-        }
-        
-        // Fetch profile to ensure the user exists in our database
-        try {
-          const userProfile = await fetchProfile(session.access_token);
-          setState({
-            user: userProfile,
-            token: session.access_token,
-            isAuthenticated: true,
-            isLoading: false,
-          });
-        } catch (err) {
-          console.error('Error updating profile on auth state change:', err);
-          clearAuthFromEvent();
-        }
-      } else {
-        clearAuthFromEvent();
-      }
+    // Keep Supabase calls outside its synchronous auth event callback.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (isResettingRef.current) return;
+      const version = ++authVersion.current;
+      setTimeout(() => { void applySession(session, version); }, 0);
     });
-
     return () => {
-      clearTimeout(timeoutId);
+      disposed = true;
+      authVersion.current += 1;
+      clearTimeout(timer);
       subscription.unsubscribe();
     };
   }, [fetchProfile, clearAuthState, clearAuthFromEvent]);
@@ -236,26 +187,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // This prevents a stale cached session from interfering with the new login attempt.
     await clearAuthState();
 
+    const requestVersion = authVersion.current;
     const response = await httpClient.post<{ requires2FA?: boolean; token: string; refreshToken: string; user: User }>(
       '/auth/login',
       { email, password, twoFactorCode }
     );
-
-    if (response.error) {
-      await clearAuthState();
-      throw new Error(response.error);
-    }
+    if (requestVersion !== authVersion.current) throw new Error('Sign-in was cancelled. Please try again.');
 
     if (response.data?.requires2FA) {
       await clearAuthState();
       return { requires2FA: true };
     }
 
+    if (response.error) {
+      await clearAuthState();
+      throw new Error(response.error);
+    }
+
     if (response.data?.token && response.data?.refreshToken) {
       // Set the session in Supabase client to sync session state
       const { error: sessionError } = await supabase.auth.setSession({
         access_token: response.data.token,
-        refresh_token: response.data.refreshToken || response.data.token,
+        refresh_token: response.data.refreshToken,
       });
 
       if (sessionError) {
@@ -263,27 +216,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error(sessionError.message);
       }
 
-      return { authenticated: true };
+      const version = authVersion.current;
+      try {
+        const profile = await fetchProfile(response.data.token);
+        if (version !== authVersion.current) throw new Error('Session changed. Please sign in again.');
+        httpClient.setToken(response.data.token);
+        setState({ user: profile, token: response.data.token, isAuthenticated: true, isLoading: false });
+        return { authenticated: true };
+      } catch (error) {
+        await clearAuthState();
+        throw error;
+      }
     }
 
     await clearAuthState();
     throw new Error('Login failed. Please check your credentials.');
-  }, [clearAuthState]);
+  }, [clearAuthState, fetchProfile]);
 
   const register = useCallback(async (registerData: RegisterData) => {
+    await clearAuthState();
+    const requestVersion = authVersion.current;
     const response = await httpClient.post<{ token?: string; refreshToken?: string; user: User; message?: string }>(
       '/auth/register',
       registerData
     );
+    if (requestVersion !== authVersion.current) throw new Error('Registration response arrived after the session changed. Please sign in.');
 
     if (response.error) {
       throw new Error(response.error);
     }
 
-    if (response.data?.token) {
+    if (response.data?.token && response.data?.refreshToken) {
       const { error: sessionError } = await supabase.auth.setSession({
         access_token: response.data.token,
-        refresh_token: response.data.refreshToken || response.data.token,
+        refresh_token: response.data.refreshToken,
       });
 
       if (sessionError) {
@@ -291,14 +257,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error(sessionError.message);
       }
 
-      return { authenticated: true };
+      const version = authVersion.current;
+      try {
+        const profile = await fetchProfile(response.data.token);
+        if (version !== authVersion.current) throw new Error('Session changed. Please sign in again.');
+        httpClient.setToken(response.data.token);
+        setState({ user: profile, token: response.data.token, isAuthenticated: true, isLoading: false });
+        return { authenticated: true };
+      } catch (error) {
+        await clearAuthState();
+        throw error;
+      }
     }
 
     return {
       authenticated: false,
       message: response.data?.message || 'Registration successful. Please login.',
     };
-  }, [clearAuthState]);
+  }, [clearAuthState, fetchProfile]);
 
   const logout = useCallback(async () => {
     try {

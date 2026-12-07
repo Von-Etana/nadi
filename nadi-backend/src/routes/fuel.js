@@ -312,68 +312,15 @@ router.get('/orders/:id/track', auth, async (req, res) => {
 // @access  Private
 router.post('/orders/:id/cancel', auth, async (req, res) => {
   try {
-    const orderId = req.params.id;
-
-    // Fetch the order
-    const { data: order, error } = await supabase
-      .from('fuel_orders')
-      .select('*')
-      .eq('id', orderId)
-      .eq('user_id', req.user.id)
-      .maybeSingle();
-
-    if (error || !order) {
-      return res.status(404).json({ success: false, message: 'Order not found' });
-    }
-
-    if (order.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: `Order cannot be cancelled because its status is already: ${order.status}`
-      });
-    }
-
-    const refundAmount = parseFloat(order.pricing.total);
-
-    // Update status to cancelled
-    const tracking = order.tracking || {};
-    tracking.status = 'cancelled';
-    tracking.logs = tracking.logs || [];
-    tracking.logs.push({
-      status: 'cancelled',
-      timestamp: new Date().toISOString(),
-      message: 'Order cancelled by user'
+    const { data, error } = await supabase.rpc('cancel_fulfillment_order', {
+      p_kind: 'fuel', p_order_id: req.params.id, p_actor_id: req.user.id,
+      p_reason: 'Order cancelled by customer'
     });
-
-    await supabase
-      .from('fuel_orders')
-      .update({ status: 'cancelled', tracking })
-      .eq('id', orderId);
-
-    // Call wallet refund procedure
-    await supabase.rpc('refund_wallet_debit', {
-      p_tx_id: order.transaction_id,
-      p_user_id: req.user.id,
-      p_amount: refundAmount,
-      p_reason: 'Order cancelled by user'
-    });
-
-    // Create notification
-    await createNotification({
-      user_id: req.user.id,
-      type: 'order',
-      title: 'Order Cancelled',
-      message: `Your fuel/gas order ${order.order_number} has been cancelled and ₦${refundAmount.toLocaleString()} refunded to your wallet.`,
-      related_to: { table: 'fuel_orders', id: order.id }
-    }).catch(err => logger.error('Failed to notify cancellation:', err));
-
-    res.json({
-      success: true,
-      message: 'Order cancelled successfully and funds refunded'
-    });
+    if (error || !data?.success) return res.status(400).json({ success: false, message: error?.message || 'Cancellation failed' });
+    return res.json({ ...data, message: 'Order cancelled and funds refunded' });
   } catch (error) {
-    logger.error('Cancel fuel order error:', error);
-    res.status(500).json({ success: false, message: 'Failed to cancel order' });
+    logger.error('Cancellation failed:', error);
+    return res.status(500).json({ success: false, message: 'Cancellation failed. Please retry.' });
   }
 });
 

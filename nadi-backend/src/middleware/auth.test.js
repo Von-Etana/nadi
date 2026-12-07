@@ -1,0 +1,20 @@
+jest.mock('../utils/supabase', () => ({ auth: { getUser: jest.fn() }, from: jest.fn() }));
+jest.mock('../utils/logger', () => ({ warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/mfaSession', () => ({ hasVerifiedSession: jest.fn() }));
+const supabase = require('../utils/supabase');
+const { hasVerifiedSession } = require('../services/mfaSession');
+const { auth } = require('./auth');
+test('a direct Supabase session cannot bypass app 2FA', async () => {
+  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user' } } });
+  supabase.from.mockReturnValue({ select: () => ({ eq: () => ({ single: async () => ({ data: { id: 'user', is_active: true, two_factor_auth: { enabled: true } } }) }) }) });
+  hasVerifiedSession.mockResolvedValue(false);
+  const req = { headers: { authorization: 'Bearer valid-supabase-token' } };
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  const next = jest.fn();
+  await auth(req, res, next);
+  expect(res.status).toHaveBeenCalledWith(401);
+  expect(next).not.toHaveBeenCalled();
+  hasVerifiedSession.mockResolvedValue(true);
+  await auth(req, res, next);
+  expect(next).toHaveBeenCalledTimes(1);
+});

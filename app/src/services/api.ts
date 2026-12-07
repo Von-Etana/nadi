@@ -47,7 +47,7 @@ class HttpClient {
       ...((options.headers as Record<string, string>) || {}),
     };
 
-    if (shouldAttachToken) {
+    if (shouldAttachToken && !headers.Authorization) {
       const sessionRes = await supabase.auth.getSession();
       const token = sessionRes.data?.session?.access_token || this.getToken();
       if (token) {
@@ -82,6 +82,10 @@ class HttpClient {
 
   get<T = any>(endpoint: string) {
     return this.request<T>(endpoint, { method: 'GET' });
+  }
+
+  getWithToken<T = unknown>(endpoint: string, token: string) {
+    return this.request<T>(endpoint, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
   }
 
   post<T = any>(endpoint: string, body: any) {
@@ -188,6 +192,22 @@ export const authApi = {
 
   async confirmPinReset(data: { otp: string; newPin: string }) {
     return httpClient.post('/auth/transaction-pin/reset-confirm', data);
+  },
+
+  async submitBvn(bvn: string) {
+    return httpClient.post('/auth/kyc/bvn', { bvn });
+  },
+
+  async submitKyc(data: { idType: string; idNumber: string; documentUrl?: string }) {
+    return httpClient.post('/auth/kyc/submit', data);
+  },
+
+  async sendEmailVerification() {
+    return httpClient.post('/auth/email/send-verification', {});
+  },
+
+  async verifyEmail(token: string) {
+    return httpClient.post('/auth/email/verify', { token });
   },
 };
 
@@ -326,6 +346,9 @@ export const utilitiesApi = {
 
 // Gift Cards API
 export const giftCardsApi = {
+  async getQuote(data: { cardType:string; amount:number; currency:string }) {
+    return httpClient.post('/giftcards/quote', data);
+  },
   async getAvailableCards() {
     return httpClient.get('/giftcards/available');
   },
@@ -335,6 +358,7 @@ export const giftCardsApi = {
   },
 
   async buyCard(data: {
+    quoteId: string;
     cardType: string;
     amount: number;
     currency: string;
@@ -592,6 +616,14 @@ export const adminApi = {
     return httpClient.post(`/admin/users/${id}/wallet-adjust`, data);
   },
 
+  async resetUserPin(id: string) {
+    return httpClient.post(`/admin/users/${id}/reset-pin`, {});
+  },
+
+  async sendUserNotification(id: string, data: { title: string; message: string; type?: string; sendEmail?: boolean; sendSms?: boolean }) {
+    return httpClient.post(`/admin/users/${id}/notify`, data);
+  },
+
   // Transactions
   async getTransactions(params?: { page?: number; limit?: number; status?: string; type?: string; category?: string; search?: string }) {
     const query = new URLSearchParams(params as any).toString();
@@ -726,6 +758,16 @@ export const adminApi = {
   getExportUrl(type: 'transactions' | 'users' | 'operations') {
     const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
     return `${baseUrl}/admin/export?type=${type}`;
+  },
+
+  // Broadcast & Audit Logs
+  async broadcastNotification(data: { title: string; message: string; segment?: string; type?: string }) {
+    return httpClient.post('/admin/notifications/broadcast', data);
+  },
+
+  async getAuditLogs(params?: { limit?: number; action?: string }) {
+    const query = new URLSearchParams(params as any).toString();
+    return httpClient.get(`/admin/audit-logs?${query}`);
   },
 
   // Analytics

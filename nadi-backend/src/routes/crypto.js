@@ -7,6 +7,7 @@ const { auth } = require('../middleware/auth');
 const logger = require('../utils/logger');
 const supabase = require('../utils/supabase');
 const quidaxService = require('../services/quidax');
+const { createNotification } = require('../services/notification');
 
 function getNetworkForSymbol(symbol) {
   switch (symbol.toLowerCase()) {
@@ -42,6 +43,52 @@ async function getCryptoSettings() {
     logger.warn('Failed to fetch crypto settings:', err);
     return {};
   }
+}
+
+async function getResolvedMarketRates(cryptoSettings = {}) {
+  const customPrices = cryptoSettings.customPrices || {};
+  const allCustomValid = ['btc', 'eth', 'usdt'].every((sym) => {
+    const val = Number(customPrices[sym]);
+    return Number.isFinite(val) && val > 0;
+  });
+
+  if (!priceCache || Date.now() > priceCacheExpiry) {
+    try {
+      priceCache = await quidaxService.getLiveRates();
+      priceCacheExpiry = Date.now() + 30000;
+    } catch (err) {
+      if (!allCustomValid && !priceCache) {
+        throw err;
+      }
+      logger.warn('Live crypto rates fetch failed, using cached/admin override rates:', err.message);
+    }
+  }
+
+  const baseRates = {};
+  const meta = {};
+  const sources = {};
+
+  for (const symbol of ['btc', 'eth', 'usdt']) {
+    const override = Number(customPrices[symbol]);
+    const hasOverride = Number.isFinite(override) && override > 0;
+    const marketRate = Number(priceCache?.[symbol]);
+    const resolved = hasOverride ? override : marketRate;
+
+    if (!Number.isFinite(resolved) || resolved <= 0) {
+      throw new Error(`Market rate unavailable for ${symbol.toUpperCase()}`);
+    }
+
+    baseRates[symbol] = resolved;
+    meta[symbol] = priceCache?.meta?.[symbol] || { usd: null, change24h: null };
+    sources[symbol] = hasOverride ? 'admin_override' : (priceCache?.source || 'quidax');
+  }
+
+  return {
+    baseRates,
+    meta,
+    sources,
+    lastUpdated: new Date(Math.max(0, priceCacheExpiry - 30000) || Date.now()).toISOString()
+  };
 }
 
 // @route   GET /api/v1/crypto/assets
@@ -88,48 +135,31 @@ router.get('/assets', auth, async (req, res) => {
 router.get('/prices', auth, async (req, res) => {
   try {
     const cryptoSettings = await getCryptoSettings();
-    const buyMargin = Number(cryptoSettings.buyMarginPercent || 1.5);
-    const sellMargin = Number(cryptoSettings.sellMarginPercent || -1.5);
-    const customPrices = cryptoSettings.customPrices || {};
+    const buyMargin = Number(cryptoSettings.buyMarginPercent ?? 1.5);
+    const sellMargin = Number(cryptoSettings.sellMarginPercent ?? -1.5);
 
-    if (!priceCache || Date.now() > priceCacheExpiry) {
-      const rates = await quidaxService.getLiveRates();
-      const btcBase = Number(customPrices.btc) || rates.btc || 140000000;
-      const ethBase = Number(customPrices.eth) || rates.eth || 5500000;
-      const usdtBase = Number(customPrices.usdt) || rates.usdt || 1550;
-
-      priceCache = {
-        BTC: {
-          ngn: btcBase,
-          buyPrice: Math.round(btcBase * (1 + buyMargin / 100)),
-          sellPrice: Math.round(btcBase * (1 + sellMargin / 100)),
-          usd: btcBase / 1500,
-          change24h: 2.4
-        },
-        ETH: {
-          ngn: ethBase,
-          buyPrice: Math.round(ethBase * (1 + buyMargin / 100)),
-          sellPrice: Math.round(ethBase * (1 + sellMargin / 100)),
-          usd: ethBase / 1500,
-          change24h: -1.2
-        },
-        USDT: {
-          ngn: usdtBase,
-          buyPrice: Math.round(usdtBase * (1 + buyMargin / 100)),
-          sellPrice: Math.round(usdtBase * (1 + sellMargin / 100)),
-          usd: usdtBase / 1500,
-          change24h: 0.0
-        }
-      };
-      priceCacheExpiry = Date.now() + 30 * 1000;
+    if (!Number.isFinite(buyMargin) || !Number.isFinite(sellMargin) || buyMargin < 0 || sellMargin <= -100 || sellMargin > 0) {
+      throw new Error('Invalid trading margins');
     }
 
-    res.json({ 
-      success: true, 
-      prices: priceCache, 
+    const { baseRates, meta, sources, lastUpdated } = await getResolvedMarketRates(cryptoSettings);
+    const prices = Object.fromEntries(['btc', 'eth', 'usdt'].map(symbol => {
+      const base = baseRates[symbol];
+      return [symbol.toUpperCase(), {
+        ngn: base,
+        buyPrice: base * (1 + buyMargin / 100),
+        sellPrice: base * (1 + sellMargin / 100),
+        usd: meta[symbol]?.usd ?? null,
+        change24h: meta[symbol]?.change24h ?? null,
+        source: sources[symbol]
+      }];
+    }));
+
+    res.json({
+      success: true,
+      prices,
       margins: { buyMargin, sellMargin },
-      changes: { btc: 2.4, eth: -1.2, usdt: 0.0 },
-      lastUpdated: new Date().toISOString() 
+      lastUpdated
     });
   } catch (error) {
     logger.error('Get prices error:', error);
@@ -150,13 +180,6 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Unsupported cryptocurrency' });
     }
 
-    const cryptoSettings = await getCryptoSettings();
-    const fallbackAddresses = cryptoSettings.depositAddresses || {
-      btc: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
-      eth: '0x71C8008d5bAe6fE5EbC3D0BE5465C0C2D8190779',
-      usdt: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
-    };
-
     // 1. Fetch user profile from DB to check for cached address
     const { data: userProfile } = await supabase
       .from('users')
@@ -168,7 +191,7 @@ router.get('/wallet/:asset', auth, async (req, res) => {
     const existing = storedAddresses[symbol];
 
     // Return cached address if available and no force refresh requested
-    if (existing?.address && !forceRefresh) {
+    if (existing?.address && existing.provider === 'quidax' && existing.verified === true && !forceRefresh) {
       let qrCodeUrl = null;
       try {
         qrCodeUrl = await QRCode.toDataURL(existing.address);
@@ -201,38 +224,50 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       // 3. Fetch/generate deposit address from Quidax
       addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol);
     } catch (quidaxErr) {
-      logger.warn(`Quidax address generation unavailable, using fallback for ${symbol}:`, quidaxErr.message);
-      if (fallbackAddresses[symbol]) {
-        addressResult = {
-          address: fallbackAddresses[symbol],
+      logger.warn(`Quidax address generation unavailable for ${symbol}:`, quidaxErr.message);
+      const cryptoSettings = await getCryptoSettings();
+      const adminWallet = cryptoSettings.adminWallets?.[symbol];
+      if (adminWallet && typeof adminWallet === 'string' && adminWallet.trim()) {
+        const cleanAddr = adminWallet.trim();
+        let fallbackQr = null;
+        try {
+          fallbackQr = await QRCode.toDataURL(cleanAddr);
+        } catch (qrErr) {
+          logger.warn('Failed to generate QR code for admin wallet:', qrErr);
+        }
+        return res.json({
+          success: true,
+          address: cleanAddr,
           network: getNetworkForSymbol(symbol),
+          minDeposit: getMinDepositForSymbol(symbol),
+          qrCodeUrl: fallbackQr,
           status: 'active',
-          message: 'Admin designated deposit address'
-        };
+          source: 'admin_wallet',
+          message: 'Wallet address ready'
+        });
       }
-    }
-
-    // Fallback if Quidax returned no address
-    if (!addressResult.address && fallbackAddresses[symbol]) {
-      addressResult.address = fallbackAddresses[symbol];
-      addressResult.network = getNetworkForSymbol(symbol);
-      addressResult.status = 'active';
+      return res.status(503).json({ success: false, message: 'Deposit address is temporarily unavailable. Please try again later.' });
     }
 
     // Cache valid address to DB preferences
     if (addressResult.address) {
-      const preferences = userProfile?.preferences || {};
+      const { data: latestProfile, error: profileError } = await supabase.from('users').select('preferences').eq('id', req.user.id).single();
+      if (profileError) throw profileError;
+      const preferences = latestProfile.preferences || {};
       preferences.cryptoAddresses = preferences.cryptoAddresses || {};
       preferences.cryptoAddresses[symbol] = {
+        provider: 'quidax',
+        verified: true,
         address: addressResult.address,
         network: addressResult.network || getNetworkForSymbol(symbol),
         updatedAt: new Date().toISOString()
       };
 
-      await supabase
+      const { error: cacheError } = await supabase
         .from('users')
         .update({ preferences })
         .eq('id', req.user.id);
+      if (cacheError) throw cacheError;
     }
 
     let qrCodeUrl = null;
@@ -282,15 +317,11 @@ router.post('/buy', auth, [
 
     // 1. Fetch current price to calculate coin quantity with buy margin
     const cryptoSettings = await getCryptoSettings();
-    const buyMargin = Number(cryptoSettings.buyMarginPercent || 1.5);
-    const customPrices = cryptoSettings.customPrices || {};
+    const buyMargin = Number(cryptoSettings.buyMarginPercent ?? 1.5);
+    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
+    const basePrice = baseRates[symbol];
 
-    const rates = await quidaxService.getLiveRates();
-    const basePrice = Number(customPrices[symbol]) || rates[symbol];
-    if (!basePrice || basePrice <= 0) {
-      return res.status(400).json({ success: false, message: 'Failed to retrieve market conversion price' });
-    }
-
+    if (!Number.isFinite(buyMargin) || buyMargin < 0) throw new Error('Invalid buy margin');
     const effectiveBuyPrice = basePrice * (1 + buyMargin / 100);
     const cryptoQty = amount / effectiveBuyPrice;
     const reference = `CRY-BUY-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
@@ -312,6 +343,14 @@ router.post('/buy', auth, [
       });
     }
 
+    await createNotification({
+      user: req.user.id,
+      type: 'transaction',
+      title: `Bought ${symbol.toUpperCase()}`,
+      message: `Purchased ${cryptoQty.toFixed(6)} ${symbol.toUpperCase()} for ₦${Number(amount).toLocaleString()} at ₦${Math.round(effectiveBuyPrice).toLocaleString()}/${symbol.toUpperCase()}.`,
+      relatedTo: { table: 'transactions', id: txResult.tx_id }
+    }).catch(() => undefined);
+
     res.json({
       success: true,
       message: 'Purchase completed successfully',
@@ -320,6 +359,7 @@ router.post('/buy', auth, [
         reference,
         amount,
         cryptoQty,
+        rate: effectiveBuyPrice,
         cryptoSymbol: symbol.toUpperCase()
       }
     });
@@ -348,15 +388,11 @@ router.post('/sell', auth, [
 
     // 1. Fetch current price to calculate Naira payout with sell margin
     const cryptoSettings = await getCryptoSettings();
-    const sellMargin = Number(cryptoSettings.sellMarginPercent || -1.5);
-    const customPrices = cryptoSettings.customPrices || {};
+    const sellMargin = Number(cryptoSettings.sellMarginPercent ?? -1.5);
+    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
+    const basePrice = baseRates[symbol];
 
-    const rates = await quidaxService.getLiveRates();
-    const basePrice = Number(customPrices[symbol]) || rates[symbol];
-    if (!basePrice || basePrice <= 0) {
-      return res.status(400).json({ success: false, message: 'Failed to retrieve market conversion price' });
-    }
-
+    if (!Number.isFinite(sellMargin) || sellMargin <= -100 || sellMargin > 0) throw new Error('Invalid sell margin');
     const effectiveSellPrice = basePrice * (1 + sellMargin / 100);
     const nairaCredit = amount * effectiveSellPrice;
     const reference = `CRY-SEL-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
@@ -378,6 +414,14 @@ router.post('/sell', auth, [
       });
     }
 
+    await createNotification({
+      user: req.user.id,
+      type: 'transaction',
+      title: `Sold ${symbol.toUpperCase()}`,
+      message: `Sold ${Number(amount).toFixed(6)} ${symbol.toUpperCase()} for ₦${Math.round(nairaCredit).toLocaleString()} at ₦${Math.round(effectiveSellPrice).toLocaleString()}/${symbol.toUpperCase()}.`,
+      relatedTo: { table: 'transactions', id: txResult.tx_id }
+    }).catch(() => undefined);
+
     res.json({
       success: true,
       message: 'Crypto sold successfully',
@@ -386,6 +430,7 @@ router.post('/sell', auth, [
         reference,
         amount: nairaCredit,
         cryptoQty: amount,
+        rate: effectiveSellPrice,
         cryptoSymbol: symbol.toUpperCase()
       }
     });
@@ -417,14 +462,11 @@ router.post('/swap', auth, [
       return res.status(400).json({ success: false, message: 'Cannot swap identical assets' });
     }
 
-    // 1. Fetch live rates to compute exchange multiplier
-    const rates = await quidaxService.getLiveRates();
-    const fromPrice = rates[fromSymbol];
-    const toPrice = rates[toSymbol];
-
-    if (!fromPrice || !toPrice) {
-      return res.status(400).json({ success: false, message: 'Failed to retrieve conversion rates' });
-    }
+    // 1. Fetch resolved rates (honoring admin overrides + live market fallback)
+    const cryptoSettings = await getCryptoSettings();
+    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
+    const fromPrice = baseRates[fromSymbol];
+    const toPrice = baseRates[toSymbol];
 
     const toQty = amount * (fromPrice / toPrice);
     const reference = `CRY-SWP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
@@ -446,6 +488,14 @@ router.post('/swap', auth, [
         message: dbError ? dbError.message : 'Swap failed'
       });
     }
+
+    await createNotification({
+      user: req.user.id,
+      type: 'transaction',
+      title: `Swapped ${fromSymbol.toUpperCase()} to ${toSymbol.toUpperCase()}`,
+      message: `Swapped ${Number(amount).toFixed(6)} ${fromSymbol.toUpperCase()} for ${toQty.toFixed(6)} ${toSymbol.toUpperCase()}.`,
+      relatedTo: { table: 'transactions', id: txResult.tx_id }
+    }).catch(() => undefined);
 
     res.json({
       success: true,
@@ -530,6 +580,14 @@ router.post('/withdraw', auth, [
             }
           })
           .eq('id', txId);
+
+        await createNotification({
+          user: req.user.id,
+          type: 'transaction',
+          title: `${symbol.toUpperCase()} Withdrawal Initiated`,
+          message: `Your withdrawal of ${Number(amount).toFixed(6)} ${symbol.toUpperCase()} to ${address} is being processed.`,
+          relatedTo: { table: 'transactions', id: txId }
+        }).catch(() => undefined);
 
         res.json({
           success: true,

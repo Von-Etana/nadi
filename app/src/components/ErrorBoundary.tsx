@@ -26,7 +26,21 @@ class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
-    // TODO: Send to error tracking service (Sentry, LogRocket, etc.)
+    const endpoint = import.meta.env.VITE_ERROR_TRACKING_ENDPOINT;
+    if (endpoint) {
+      const payload = JSON.stringify({
+        message: error.message,
+        stack: error.stack,
+        componentStack: errorInfo.componentStack,
+        url: typeof window !== 'undefined' ? window.location.href : '',
+        timestamp: new Date().toISOString()
+      });
+      if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+        navigator.sendBeacon(endpoint, payload);
+      } else {
+        fetch(endpoint, { method: 'POST', body: payload, keepalive: true }).catch(() => undefined);
+      }
+    }
   }
 
   handleRetry = () => {

@@ -6,18 +6,8 @@ const { auth } = require('../middleware/auth');
 const logger = require('../utils/logger');
 const supabase = require('../utils/supabase');
 const reloadly = require('../services/reloadly');
-
-const DEFAULT_RATES = {
-  amazon: { USD: 850, GBP: 950, EUR: 890 },
-  apple: { USD: 880, GBP: 980 },
-  itunes: { USD: 880, GBP: 980 },
-  'google-play': { USD: 820 },
-  steam: { USD: 800 },
-  netflix: { USD: 900 },
-  spotify: { USD: 870 },
-  xbox: { USD: 810 },
-  playstation: { USD: 830 }
-};
+const crypto = require('crypto');
+const { quoteGiftCard, settleGiftCard, reconcileGiftCard } = require('../services/giftcardPurchases');
 
 const FALLBACK_CARDS = [
   { id: 'amazon', name: 'Amazon', currencies: ['USD', 'GBP', 'EUR'], minValue: 10, maxValue: 500, provider: 'manual' },
@@ -84,8 +74,7 @@ async function getGiftcardSettings() {
     .maybeSingle();
 
   if (error) {
-    logger.warn('Gift card settings unavailable, using defaults:', error.message);
-    return {};
+    throw error;
   }
 
   return data?.value || {};
@@ -94,7 +83,9 @@ async function getGiftcardSettings() {
 function getRate(rates, cardType, currency) {
   const typeKey = String(cardType).toLowerCase();
   const currencyKey = String(currency).toUpperCase();
-  return rates?.[typeKey]?.[currencyKey] || DEFAULT_RATES[typeKey]?.[currencyKey] || 750;
+  const rate = Number(rates?.[typeKey]?.[currencyKey]);
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error('No sell rate configured for this card and currency');
+  return rate;
 }
 
 function validateAmountAgainstCard(card, amount) {
@@ -145,7 +136,7 @@ router.get('/rates', auth, async (req, res) => {
 
     res.json({
       success: true,
-      rates: settings.rates || DEFAULT_RATES,
+      rates: settings.rates || {},
       liveRates,
       provider,
       source: {
@@ -160,130 +151,42 @@ router.get('/rates', auth, async (req, res) => {
   }
 });
 
-router.post('/buy', auth, [
-  body('cardType').notEmpty().withMessage('Card type is required'),
-  body('amount').isFloat({ min: 1 }).withMessage('Amount is required'),
-  body('currency').notEmpty().withMessage('Currency is required')
-], async (req, res) => {
+router.post('/quote', auth, async (req, res) => {
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ success: false, errors: errors.array() });
-    }
-
-    const { cardType, amount, currency } = req.body;
-    const amountNum = Number(amount);
-    const settings = await getGiftcardSettings();
-    const rate = getRate(settings.rates, cardType, currency);
-    const costNaira = amountNum * rate;
-    const reference = `GFT-BUY-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-
-    let selectedCard = null;
-    try {
-      const products = await reloadly.getGiftCardProducts(process.env.GIFTCARD_COUNTRY_CODE || 'NG');
-      selectedCard = (products || []).map(normalizeProduct).find(card => String(card.id) === String(cardType));
-      const amountError = validateAmountAgainstCard(selectedCard, amountNum);
-      if (amountError) {
-        return res.status(400).json({ success: false, message: amountError });
-      }
-    } catch (providerError) {
-      return res.status(503).json({
-        success: false,
-        message: `${providerError.message || 'Gift card provider unavailable'}. Purchase was not charged.`
-      });
-    }
-
-    const { data: debitResult, error: debitError } = await supabase.rpc('execute_wallet_debit', {
-      p_user_id: req.user.id,
-      p_amount: costNaira,
-      p_ref: reference,
-      p_type: 'giftcard_purchase',
-      p_category: 'giftcard',
-      p_description: `Purchased ${String(currency).toUpperCase()} ${amountNum} gift card`,
-      p_details: { cardType, amount: amountNum, currency, provider: 'reloadly' }
-    });
-
-    if (debitError || !debitResult?.success) {
-      logger.error('Gift card buy wallet debit failed:', debitError);
-      return res.status(400).json({
-        success: false,
-        message: debitError ? debitError.message : 'Debit failed. Check your wallet balance.'
-      });
-    }
-
-    const txId = debitResult.tx_id;
-
-    try {
-      const providerOrder = await reloadly.orderGiftCard({
-        productId: Number.isNaN(Number(cardType)) ? cardType : Number(cardType),
-        quantity: 1,
-        unitPrice: amountNum,
-        senderName: 'Nadi Digital',
-        recipientEmail: req.user.email,
-        recipientPhone: req.user.phone,
-        customIdentifier: reference
-      });
-
-      const providerCardCode = providerOrder.cardNumber || providerOrder.code || providerOrder.pinCode || providerOrder.transactionId || reference;
-      const providerCardPin = providerOrder.pin || providerOrder.pinCode || null;
-
-      const { data: userCard, error: insertError } = await supabase
-        .from('user_giftcards')
-        .insert({
-          user_id: req.user.id,
-          transaction_id: txId,
-          type: 'buy',
-          card_type: selectedCard?.name || cardType,
-          card_value: amountNum,
-          card_currency: currency,
-          card_code: providerCardCode,
-          card_pin: providerCardPin,
-          rate,
-          payout_amount: costNaira,
-          payout_currency: 'NGN',
-          status: 'completed',
-          review: {
-            provider: 'reloadly',
-            providerProductId: cardType,
-            providerOrder
-          }
-        })
-        .select()
-        .single();
-
-      if (insertError || !userCard) throw insertError || new Error('Failed to insert gift card record');
-
-      await supabase
-        .from('transactions')
-        .update({ status: 'completed', completed_at: new Date().toISOString() })
-        .eq('id', txId);
-
-      res.status(201).json({
-        success: true,
-        message: 'Gift card purchased successfully.',
-        card: userCard,
-        provider: {
-          name: 'reloadly',
-          reference: providerOrder.transactionId || providerOrder.orderId || reference
-        }
-      });
-    } catch (providerOrDbError) {
-      logger.error('Gift card purchase failed after debit, refunding:', providerOrDbError);
-      await supabase.rpc('refund_wallet_debit', {
-        p_tx_id: txId,
-        p_user_id: req.user.id,
-        p_amount: costNaira,
-        p_reason: providerOrDbError.message || 'Gift card purchase failed'
-      });
-
-      res.status(400).json({
-        success: false,
-        message: `${providerOrDbError.message || 'Gift card purchase failed'}. Wallet refunded.`
-      });
-    }
+    const quote = await quoteGiftCard(req.body.cardType, req.body.amount, req.body.currency, req.user.id);
+    return res.json({ success: true, quote });
   } catch (error) {
-    logger.error('Buy gift card error:', error);
-    res.status(500).json({ success: false, message: 'Purchase failed' });
+    return res.status(400).json({ success: false, message: error.message || 'Price unavailable' });
+  }
+});
+
+router.post('/buy', auth, async (req, res) => {
+  try {
+    if (!req.body.quoteId) return res.status(400).json({ success: false, message: 'Request a current purchase quote first' });
+    const { data: started, error } = await supabase.rpc('start_giftcard_purchase', {
+      p_quote_id: req.body.quoteId, p_user_id: req.user.id
+    });
+    if (error || !started?.success) return res.status(400).json({ success: false, message: error?.message || 'Purchase could not start' });
+    const card = started.card;
+    if (!started.started) return res.json({ success: true, card, message: 'Existing order returned. No additional charge.' });
+    try {
+      const order = await reloadly.orderGiftCard({
+        productId: Number(card.review.productId), unitPrice: Number(card.card_value),
+        senderName: 'Nadi Digital', recipientEmail: req.user.email, customIdentifier: card.review.reference
+      });
+      const settled = await settleGiftCard(card, order);
+      if (settled) return res.status(200).json({ ...settled, message: settled.card.status === 'completed' ? 'Gift card ready' : 'Purchase rejected and refunded' });
+    } catch (providerError) {
+      if (providerError.definitiveRejection) {
+        const settled = await settleGiftCard(card, { status:'FAILED' });
+        return res.status(400).json({ success:false, card:settled.card, message:'Purchase rejected and refunded' });
+      }
+      logger.warn('Gift card awaiting reconciliation: ' + card.review.reference);
+    }
+    return res.status(202).json({ success:true, card, message:'Purchase is processing. Check your order history for updates.' });
+  } catch (error) {
+    logger.error('Gift card purchase error:', error);
+    return res.status(500).json({ success:false, message:'Unable to complete the request. Check order history before retrying.' });
   }
 });
 
@@ -343,66 +246,13 @@ router.post('/sell', auth, [
   }
 });
 
-router.post('/redeem', auth, [
-  body('code').notEmpty().withMessage('Gift card code is required')
-], async (req, res) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ success: false, errors: errors.array() });
-    }
-
-    const { code } = req.body;
-
-    const { data: card, error: cardError } = await supabase
-      .from('user_giftcards')
-      .select('*')
-      .eq('card_code', code)
-      .eq('type', 'buy')
-      .eq('status', 'completed')
-      .maybeSingle();
-
-    if (cardError || !card) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid, already redeemed, or expired gift voucher code'
-      });
-    }
-
-    const { error: updateError } = await supabase
-      .from('user_giftcards')
-      .update({ status: 'redeemed' })
-      .eq('id', card.id);
-
-    if (updateError) throw updateError;
-
-    const reference = `GFT-RED-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    const payoutAmount = parseFloat(card.payout_amount);
-
-    const { data: creditResult, error: creditError } = await supabase.rpc('execute_wallet_credit', {
-      p_user_id: req.user.id,
-      p_amount: payoutAmount,
-      p_ref: reference,
-      p_type: 'giftcard_redemption',
-      p_category: 'giftcard',
-      p_description: `Redeemed ${card.card_currency} ${card.card_value} ${card.card_type} Gift Voucher`,
-      p_details: { cardType: card.card_type, amount: card.card_value, currency: card.card_currency }
-    });
-
-    if (creditError || !creditResult?.success) {
-      logger.error('Wallet credit for redemption failed:', creditError);
-      await supabase.from('user_giftcards').update({ status: 'completed' }).eq('id', card.id);
-      return res.status(500).json({ success: false, message: 'Failed to credit wallet balance' });
-    }
-
-    res.json({
-      success: true,
-      message: `Gift voucher redeemed successfully. NGN ${payoutAmount.toLocaleString()} credited to your wallet.`
-    });
-  } catch (error) {
-    logger.error('Redeem gift card error:', error);
-    res.status(500).json({ success: false, message: 'Redemption failed' });
-  }
+router.post('/redeem', auth, async (req, res) => {
+  const code = typeof req.body.code === 'string' ? req.body.code.trim() : '';
+  if (!code || code.length > 200) return res.status(400).json({ success:false, message:'Invalid voucher code' });
+  const hash = crypto.createHash('sha256').update(code).digest('hex');
+  const { data, error } = await supabase.rpc('redeem_nadi_voucher', { p_code_hash:hash, p_user_id:req.user.id });
+  if (error || !data?.success) return res.status(400).json({ success:false, message:'Voucher is invalid, expired or already redeemed' });
+  return res.json({ success:true, message:'Voucher redeemed successfully', amount:data.amount });
 });
 
 router.get('/my-cards', auth, async (req, res) => {
@@ -433,6 +283,13 @@ router.get('/transactions', auth, async (req, res) => {
 
     if (error) throw error;
 
+    const pending = (transactions || []).filter(card => card.type==='buy' && card.status==='processing' && card.review?.reference).slice(0,5);
+    for (const card of pending) {
+      try {
+        const settled = await reconcileGiftCard(card);
+        if (settled?.card) Object.assign(card, settled.card);
+      } catch (error) { logger.warn('Gift card reconciliation deferred: ' + card.id); }
+    }
     res.json({ success: true, transactions: transactions || [] });
   } catch (error) {
     logger.error('Get transactions error:', error);

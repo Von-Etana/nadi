@@ -8,7 +8,8 @@ import {
   AlertCircle,
   Upload,
   X,
-  History
+  History,
+  RefreshCw
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -38,6 +39,11 @@ export const GiftCardsTab = () => {
   const [buyAmount, setBuyAmount] = useState('');
   const [buyCurrency, setBuyCurrency] = useState('USD');
   const [buyLoading, setBuyLoading] = useState(false);
+  const [quote, setQuote] = useState<{ id:string; total:number; expiresAt:string; key:string } | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteRevision, setQuoteRevision] = useState(0);
+  const quoteKey = [buyCardType, buyAmount, buyCurrency, quoteRevision].join(':');
+  const currentQuote = quote?.key === quoteKey ? quote : null;
   const [buySuccess, setBuySuccess] = useState<string | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
 
@@ -77,6 +83,7 @@ export const GiftCardsTab = () => {
           setAvailableCards(availRes.data.cards || []);
           if (availRes.data.cards && availRes.data.cards.length > 0) {
             setBuyCardType(availRes.data.cards[0].id);
+            setBuyCurrency(availRes.data.cards[0].currencies?.[0] || 'USD');
             setSellCardType(availRes.data.cards[0].id);
           }
         }
@@ -96,6 +103,22 @@ export const GiftCardsTab = () => {
 
     fetchGiftCardInfo();
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setQuote(null);
+      setQuoteError(null);
+      if (!buyCardType || !(Number(buyAmount) > 0)) return;
+      try {
+        const result = await giftCardsApi.getQuote({ cardType:buyCardType, amount:Number(buyAmount), currency:buyCurrency });
+        if (cancelled) return;
+        if (!result.data?.quote || result.error) { setQuoteError(result.error || 'Price unavailable'); return; }
+        setQuote({ ...result.data.quote, key:quoteKey });
+      } catch { if (!cancelled) setQuoteError('Price unavailable. Please retry.'); }
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [buyCardType,buyAmount,buyCurrency,quoteKey]);
 
   const loadTransactions = async () => {
     try {
@@ -119,12 +142,18 @@ export const GiftCardsTab = () => {
 
   const handleBuy = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentQuote || new Date(currentQuote.expiresAt).getTime() <= Date.now()) {
+      setBuyError('Refresh the purchase price before confirming.');
+      setQuoteRevision(value => value + 1);
+      return;
+    }
     if (!buyCardType || !buyAmount) return;
     try {
       setBuyLoading(true);
       setBuySuccess(null);
       setBuyError(null);
       const res = await giftCardsApi.buyCard({
+        quoteId: currentQuote.id,
         cardType: buyCardType,
         amount: parseFloat(buyAmount),
         currency: buyCurrency
@@ -223,17 +252,7 @@ export const GiftCardsTab = () => {
     if (rates[cardId] && rates[cardId][currency]) {
       return rates[cardId][currency];
     }
-    // Fallbacks
-    const fallbackRates: any = {
-      amazon: { USD: 850, GBP: 950, EUR: 890 },
-      apple: { USD: 880, GBP: 980 },
-      itunes: { USD: 880, GBP: 980 },
-      'google-play': { USD: 820 },
-      steam: { USD: 800 },
-      netflix: { USD: 900 },
-      spotify: { USD: 870 },
-    };
-    return fallbackRates[cardId]?.[currency] || 750;
+    return 0;
   };
 
   const getLiveInfoFor = (cardId: string) => {
@@ -327,7 +346,6 @@ export const GiftCardsTab = () => {
               {availableCards.map((card) => {
                 const design = getCardDesign(card.id);
                 const firstCurrency = card.currencies?.[0] || 'USD';
-                const currentRate = getRateFor(card.id, firstCurrency);
                 const liveInfo = getLiveInfoFor(card.id);
                 return (
                   <div 
@@ -352,9 +370,9 @@ export const GiftCardsTab = () => {
                     </div>
                     <div>
                       <h3 className="font-bold text-[#1a1a1a]">{card.name}</h3>
-                      <p className="text-[10px] text-[#666] font-semibold mt-1">Live provider range: {formatLiveRange(liveInfo)}</p>
+                      <p className="text-[10px] text-[#666] font-semibold mt-1">Available denominations: {formatLiveRange(liveInfo)}</p>
                       <div className="flex justify-between items-baseline mt-1">
-                        <span className="text-xs text-[#999]">Rate: ₦{currentRate.toLocaleString()}/$</span>
+                        <span className="text-xs text-[#999]">Quote at checkout</span>
                         <span className="text-[10px] text-[#666] font-semibold">Min: ${card.minValue} • Max: ${card.maxValue}</span>
                       </div>
                     </div>
@@ -380,10 +398,10 @@ export const GiftCardsTab = () => {
                       {availableCards.find(c => c.id === buyCardType)?.name || buyCardType} Gift Voucher
                     </h4>
                     <p className="text-[10px] text-white/70">
-                      Live: {formatLiveRange(getLiveInfoFor(buyCardType))}
+                      Denominations: {formatLiveRange(getLiveInfoFor(buyCardType))}
                     </p>
                     <p className="text-[10px] text-white/70">
-                      Rate: ₦{getRateFor(buyCardType, buyCurrency).toLocaleString()}/{buyCurrency}
+                      {currentQuote ? `NGN ${currentQuote.total.toLocaleString()}` : 'Price pending'}
                     </p>
                   </div>
                 </div>
@@ -397,11 +415,15 @@ export const GiftCardsTab = () => {
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />
                 <p>
                   {liveRatesProvider === 'reloadly'
-                    ? 'Buy pricing is loaded from Reloadly product data. Sell payout rates are reviewed and managed by admin.'
-                    : 'Live Reloadly product pricing is unavailable. Buying may be temporarily disabled by the provider.'}
+                    ? 'Catalog available. Final price includes conversion and fees.'
+                    : 'Catalog temporarily unavailable. Please try again later.'}
                 </p>
               </div>
 
+              {quoteError && <p role="alert" className="text-sm text-red-600">{quoteError}</p>}
+              <Button type="button" variant="outline" onClick={() => setQuoteRevision(value => value+1)} disabled={buyLoading}>
+                <RefreshCw className="h-4 w-4 mr-2" />Refresh price
+              </Button>
               <form onSubmit={handleBuy} className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
@@ -443,23 +465,20 @@ export const GiftCardsTab = () => {
                     <span className="font-semibold text-[#1a1a1a]">Total Cost (NGN)</span>
                     <span className="font-black text-[#ea580c] text-sm">
                       ₦
-                      {buyAmount
-                        ? (
-                            parseFloat(buyAmount) * getRateFor(buyCardType, buyCurrency)
-                          ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                        : '0.00'}
+                      {currentQuote ? currentQuote.total.toLocaleString(undefined, { minimumFractionDigits:2, maximumFractionDigits:2 }) : '--'}
+
                     </span>
                   </div>
                 </div>
 
                 <div className="bg-blue-50 border border-blue-200 text-blue-800 text-[10px] p-3 rounded-lg flex gap-2">
                   <AlertCircle className="w-4 h-4 text-orange-600 flex-shrink-0" />
-                  <p>Purchases are issued through the connected gift-card provider. If provider fulfillment fails, your wallet is refunded.</p>
+                  <p>Confirmed failed orders are refunded. Pending orders remain under review until their outcome is known.</p>
                 </div>
 
                 <Button
                   type="submit"
-                  disabled={buyLoading || !buyAmount}
+                  disabled={buyLoading || !currentQuote}
                   className="w-full h-12 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98]"
                 >
                   {buyLoading ? 'Processing Request...' : 'Buy Gift Card'}
@@ -718,7 +737,7 @@ export const GiftCardsTab = () => {
                         {tx.type} {tx.card_type} Card
                       </p>
                       <p className="text-[10px] text-[#999]">
-                        Code: <span className="font-mono">{tx.card_code.substring(0, 8)}...</span> • {new Date(tx.created_at).toLocaleString()}
+                        Code: <span className="font-mono">{(tx.card_code || 'Pending').substring(0, 8)}...</span> • {new Date(tx.created_at).toLocaleString()}
                       </p>
                     </div>
                   </div>

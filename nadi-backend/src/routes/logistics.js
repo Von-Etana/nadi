@@ -477,7 +477,7 @@ router.post('/shipments/:id/assign', auth, authorize('admin', 'super_admin'), as
       });
     }
 
-    if (TERMINAL_STATUSES.includes(order.status)) {
+    if (!['pending','order_created','created','accepted'].includes(order.status)) {
       return res.status(400).json({
         success: false,
         message: `Shipment cannot be assigned because its status is already: ${order.status}`
@@ -501,10 +501,15 @@ router.post('/shipments/:id/assign', auth, authorize('admin', 'super_admin'), as
       updated_at: new Date().toISOString()
     };
 
-    await supabase
+    const { data: changed, error: updateError } = await supabase
       .from('logistics_orders')
       .update(updates)
-      .eq('id', id);
+      .eq('id', id)
+      .eq('status', order.status)
+      .select('id')
+      .maybeSingle();
+    if (updateError) throw updateError;
+    if (!changed) return res.status(409).json({ success: false, message: 'Order changed. Refresh and retry.' });
 
     const shipment = {
       ...order,
@@ -567,49 +572,14 @@ router.patch('/shipments/:id/status', auth, authorize('admin', 'super_admin'), a
       });
     }
 
-    let refundResult = null;
-    if (nextStatus === 'cancelled' && order.transaction_id) {
-      if (order.pricing?.paymentMethod === 'crypto') {
-        const symbol = order.pricing?.cryptoCoin;
-        const cryptoQty = Number(order.pricing?.cryptoQty || 0);
-        if (!symbol || !cryptoQty) {
-          return res.status(400).json({
-            success: false,
-            message: 'Cannot refund crypto shipment because payment details are incomplete'
-          });
-        }
-        const { data, error: refundError } = await supabase.rpc('refund_crypto_debit', {
-          p_tx_id: order.transaction_id,
-          p_user_id: order.user_id,
-          p_symbol: symbol,
-          p_amount_crypto: cryptoQty,
-          p_reason: notes || 'Shipment cancelled by admin'
-        });
-        if (refundError || data?.success === false) {
-          logger.error('Admin shipment crypto refund failed:', refundError || data);
-          return res.status(400).json({
-            success: false,
-            message: refundError?.message || data?.message || 'Failed to refund cancelled shipment'
-          });
-        }
-        refundResult = data;
-      } else {
-        const refundAmount = Number(order.pricing?.total || 0);
-        const { data, error: refundError } = await supabase.rpc('refund_wallet_debit', {
-          p_tx_id: order.transaction_id,
-          p_user_id: order.user_id,
-          p_amount: refundAmount,
-          p_reason: notes || 'Shipment cancelled by admin'
-        });
-        if (refundError || data?.success === false) {
-          logger.error('Admin shipment wallet refund failed:', refundError || data);
-          return res.status(400).json({
-            success: false,
-            message: refundError?.message || data?.message || 'Failed to refund cancelled shipment'
-          });
-        }
-        refundResult = data;
-      }
+    const refundResult = null;
+    if (nextStatus === 'cancelled') {
+      const { data, error } = await supabase.rpc('cancel_fulfillment_order', {
+        p_kind: 'logistics', p_order_id: order.id, p_actor_id: req.user.id,
+        p_reason: notes || 'Order cancelled by administrator'
+      });
+      if (error || !data?.success) return res.status(400).json({ success: false, message: error?.message || 'Cancellation failed' });
+      return res.json({ ...data, shipment: data.order, message: 'Order cancelled and funds refunded' });
     }
 
     const tracking = appendTrackingEvent(
@@ -642,10 +612,10 @@ router.patch('/shipments/:id/status', auth, authorize('admin', 'super_admin'), a
       };
     }
 
-    await supabase
-      .from('logistics_orders')
-      .update(updates)
-      .eq('id', id);
+    const { data: changed, error: updateError } = await supabase
+      .from('logistics_orders').update(updates).eq('id',id).eq('status',order.status).select('id').maybeSingle();
+    if (updateError) throw updateError;
+    if (!changed) return res.status(409).json({ success:false, message:'Order changed. Refresh and retry.' });
 
     const shipment = {
       ...order,
@@ -679,111 +649,42 @@ router.patch('/shipments/:id/status', auth, authorize('admin', 'super_admin'), a
 // @access  Private
 router.post('/shipments/:id/cancel', auth, async (req, res) => {
   try {
-    const orderId = req.params.id;
-
-    // Fetch the order
-    const { data: order, error } = await supabase
-      .from('logistics_orders')
-      .select('*')
-      .eq('id', orderId)
-      .eq('user_id', req.user.id)
-      .maybeSingle();
-
-    if (error || !order) {
-      return res.status(404).json({ success: false, message: 'Shipment order not found' });
-    }
-
-    if (order.status !== 'pending' && order.status !== 'order_created') {
-      return res.status(400).json({
-        success: false,
-        message: `Shipment cannot be cancelled because its status is already: ${order.status}`
-      });
-    }
-
-    const refundAmount = parseFloat(order.pricing.total);
-    const paymentMethod = order.pricing.paymentMethod || 'wallet';
-    const cryptoCoin = order.pricing.cryptoCoin;
-    const cryptoQty = parseFloat(order.pricing.cryptoQty || 0);
-
-    // Update status to cancelled
-    const tracking = order.tracking || {};
-    tracking.status = 'cancelled';
-    tracking.logs = tracking.logs || [];
-    tracking.logs.push({
-      status: 'cancelled',
-      timestamp: new Date().toISOString(),
-      message: 'Shipment cancelled by user'
+    const { data, error } = await supabase.rpc('cancel_fulfillment_order', {
+      p_kind: 'logistics', p_order_id: req.params.id, p_actor_id: req.user.id,
+      p_reason: 'Order cancelled by customer'
     });
-
-    await supabase
-      .from('logistics_orders')
-      .update({ status: 'cancelled', tracking })
-      .eq('id', orderId);
-
-    // Call wallet/crypto refund procedure
-    if (paymentMethod === 'crypto' && cryptoCoin && cryptoQty > 0) {
-      await supabase.rpc('refund_crypto_debit', {
-        p_tx_id: order.transaction_id,
-        p_user_id: req.user.id,
-        p_symbol: cryptoCoin,
-        p_amount_crypto: cryptoQty,
-        p_reason: 'Shipment order cancelled by user'
-      });
-    } else {
-      await supabase.rpc('refund_wallet_debit', {
-        p_tx_id: order.transaction_id,
-        p_user_id: req.user.id,
-        p_amount: refundAmount,
-        p_reason: 'Shipment order cancelled by user'
-      });
-    }
-
-    const refundMsg = paymentMethod === 'crypto'
-      ? `${cryptoQty.toFixed(6)} ${cryptoCoin.toUpperCase()} refunded to your crypto balance.`
-      : `₦${refundAmount.toLocaleString()} refunded to your wallet.`;
-
-    // Create notification
-    await createNotification({
-      user_id: req.user.id,
-      type: 'order',
-      title: 'Shipment Cancelled',
-      message: `Your shipment order ${order.order_number} has been cancelled and ${refundMsg}`,
-      related_to: { table: 'logistics_orders', id: order.id }
-    }).catch(err => logger.error('Failed to notify cancellation:', err));
-
-    res.json({
-      success: true,
-      message: 'Shipment cancelled successfully and funds refunded'
-    });
+    if (error || !data?.success) return res.status(400).json({ success: false, message: error?.message || 'Cancellation failed' });
+    return res.json({ ...data, message: 'Order cancelled and funds refunded' });
   } catch (error) {
-    logger.error('Cancel shipment error:', error);
-    res.status(500).json({ success: false, message: 'Failed to cancel shipment' });
+    logger.error('Cancellation failed:', error);
+    return res.status(500).json({ success: false, message: 'Cancellation failed. Please retry.' });
   }
 });
 
 // @route   GET /api/v1/logistics/driver/tasks
 // @desc    Get delivery and fuel fulfillment tasks assigned to driver
-// @access  Private
-router.get('/driver/tasks', auth, async (req, res) => {
+// @access  Private (Driver / Admin)
+router.get('/driver/tasks', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
   try {
     const userIdentifier = req.user.id;
     const userEmail = req.user.email;
-    const userName = `${req.user.first_name || ''} ${req.user.last_name || ''}`.trim();
+
 
     // Query logistics shipments and fuel orders
     const [shipmentsRes, fuelRes] = await Promise.all([
       supabase
-        .from('shipments')
+        .from('logistics_orders')
         .select('*, user:users(first_name, last_name, email, phone)')
-        .or(`assigned_to.eq.${userIdentifier},assigned_to.ilike.%${userEmail}%,assigned_to.ilike.%${userName}%`)
+        .in('assigned_to', [userIdentifier, userEmail].filter(Boolean))
         .order('created_at', { ascending: false }),
       supabase
         .from('fuel_orders')
         .select('*, user:users(first_name, last_name, email, phone)')
-        .or(`assigned_driver.eq.${userIdentifier},assigned_driver.ilike.%${userEmail}%,assigned_driver.ilike.%${userName}%`)
+        .in('assigned_driver', [userIdentifier, userEmail].filter(Boolean))
         .order('created_at', { ascending: false })
     ]);
 
+    if (shipmentsRes.error || fuelRes.error) throw shipmentsRes.error || fuelRes.error;
     const tasks = [
       ...(shipmentsRes.data || []).map(s => ({
         id: s.id,
@@ -793,13 +694,13 @@ router.get('/driver/tasks', auth, async (req, res) => {
         status: s.status,
         customerName: s.user ? `${s.user.first_name || ''} ${s.user.last_name || ''}`.trim() : s.recipient_name || 'Customer',
         customerPhone: s.recipient_phone || s.user?.phone || '',
-        pickupAddress: s.pickup_address || 'Warehouse / Hub',
-        deliveryAddress: s.delivery_address || s.destination_address || 'Address provided',
+        pickupAddress: s.pickup?.address || 'Warehouse / Hub',
+        deliveryAddress: s.delivery?.address || 'Address provided',
         what3words: s.delivery_what3words || s.what3words || '',
         amount: s.amount || s.fee || 0,
         notes: s.notes || s.special_instructions || '',
         createdAt: s.created_at,
-        proofOfDelivery: s.proof_of_delivery || null
+        proofOfDelivery: s.delivery_proof || null
       })),
       ...(fuelRes.data || []).map(f => ({
         id: f.id,
@@ -810,12 +711,12 @@ router.get('/driver/tasks', auth, async (req, res) => {
         customerName: f.user ? `${f.user.first_name || ''} ${f.user.last_name || ''}`.trim() : 'Customer',
         customerPhone: f.user?.phone || '',
         pickupAddress: 'Depot / Station Station',
-        deliveryAddress: f.delivery_address || 'Address provided',
+        deliveryAddress: typeof f.delivery_address === 'string' ? f.delivery_address : f.delivery_address?.street || f.delivery_address?.address || 'Address provided',
         what3words: f.what3words || '',
         amount: f.total_price || f.amount || 0,
         notes: f.delivery_instructions || '',
         createdAt: f.created_at,
-        proofOfDelivery: f.proof_of_delivery || null
+        proofOfDelivery: f.delivery_proof || null
       }))
     ];
 
@@ -831,35 +732,41 @@ router.get('/driver/tasks', auth, async (req, res) => {
 
 // @route   PATCH /api/v1/logistics/driver/tasks/:id
 // @desc    Update delivery task status and attach Proof of Delivery
-// @access  Private
-router.patch('/driver/tasks/:id', auth, async (req, res) => {
+// @access  Private (Driver / Admin)
+router.patch('/driver/tasks/:id', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
   try {
     const { id } = req.params;
     const { status, note, proofUrl, module = 'logistics' } = req.body;
 
-    const allowed = ['accepted', 'picked_up', 'in_transit', 'delivered', 'failed'];
+    if (!['logistics','fuel'].includes(module)) return res.status(400).json({success:false,message:'Invalid module'});
+    const allowed = module === 'fuel' ? ['accepted','dispatched','delivered'] : ['accepted','picked_up','in_transit','delivered'];
     if (!allowed.includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid task status' });
     }
 
-    const table = module === 'fuel' ? 'fuel_orders' : 'shipments';
+    const table = module === 'fuel' ? 'fuel_orders' : 'logistics_orders';
+    const assignment = module === 'fuel' ? 'assigned_driver' : 'assigned_to';
     const { data: order, error: fetchErr } = await supabase
       .from(table)
       .select('*, user:users(id, email, first_name, last_name)')
       .eq('id', id)
+      .in(assignment,[req.user.id,req.user.email].filter(Boolean))
       .maybeSingle();
 
     if (fetchErr || !order) {
       return res.status(404).json({ success: false, message: 'Task order not found' });
     }
 
+    const flow = module === 'fuel' ? { pending:['accepted'], accepted:['dispatched'], dispatched:['delivered'] } : STATUS_FLOW;
+    if (!(flow[order.status] || []).includes(status)) return res.status(409).json({success:false,message:'Invalid status transition'});
     const updates = {
+      tracking: appendTrackingEvent(order.tracking, status, note || 'Delivery status updated', { actor:req.user.id }),
       status,
       updated_at: new Date().toISOString()
     };
 
     if (proofUrl || note) {
-      updates.proof_of_delivery = {
+      updates.delivery_proof = {
         url: proofUrl || null,
         note: note || '',
         submittedAt: new Date().toISOString(),
@@ -867,16 +774,16 @@ router.patch('/driver/tasks/:id', auth, async (req, res) => {
       };
     }
 
-    await supabase
-      .from(table)
-      .update(updates)
-      .eq('id', id);
+    const {data: changed,error: updateError} = await supabase.from(table).update(updates).eq('id',id)
+      .eq('status',order.status).in(assignment,[req.user.id,req.user.email].filter(Boolean)).select('id').maybeSingle();
+    if(updateError) throw updateError;
+    if(!changed) return res.status(409).json({success:false,message:'Order changed. Refresh and retry.'});
 
     // Notify customer
     const targetUserId = order.user_id || order.user?.id;
     if (targetUserId) {
       await createNotification({
-        user: { id: targetUserId, email: order.user?.email, first_name: order.user?.first_name },
+        user: targetUserId,
         type: 'logistics',
         title: `Order Status: ${status.replace('_', ' ').toUpperCase()}`,
         message: `Your ${module === 'fuel' ? 'fuel/gas order' : 'package delivery'} (${order.order_number || order.tracking_number || id}) is now ${status.replace('_', ' ')}.`,

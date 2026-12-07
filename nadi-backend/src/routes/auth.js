@@ -2,20 +2,23 @@ const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
 const crypto = require('crypto');
+const axios = require('axios');
 const speakeasy = require('speakeasy');
 const QRCode = require('qrcode');
 const bcrypt = require('bcryptjs');
 
 const supabase = require('../utils/supabase');
 const { auth } = require('../middleware/auth');
+const { approveSession } = require('../services/mfaSession');
 const { sendEmail } = require('../services/email');
+const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
 
 // Anon-key client: MUST be used for all user-facing auth operations
 // (signInWithPassword, updateUser, etc.) so Supabase enforces credential
 // validation through the standard Auth API instead of the admin bypass.
 const { createClient } = require('@supabase/supabase-js');
-const anonSupabase = createClient(
+const createAnonClient = () => createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_ANON_KEY,
   {
@@ -26,7 +29,7 @@ const anonSupabase = createClient(
   }
 );
 
-const rejectInvalidLogin = async (res) => {
+const rejectInvalidLogin = async (res, anonSupabase) => {
   await Promise.resolve(anonSupabase.auth.signOut()).catch(() => undefined);
   return res.status(401).json({
     success: false,
@@ -55,6 +58,19 @@ const createRecoveryClient = (accessToken) => createClient(
   }
 );
 
+async function getPlatformSettings() {
+  try {
+    const result = await supabase
+      .from('operational_settings')
+      .select('value')
+      .eq('key', 'platform')
+      .maybeSingle();
+    return result?.data?.value || {};
+  } catch {
+    return {};
+  }
+}
+
 // @route   POST /api/v1/auth/register
 // @desc    Register new user
 // @access  Public
@@ -71,6 +87,7 @@ router.post('/register', [
     .matches(/[!@#$%^&*(),.?":{}|<>]/).withMessage('Must contain at least one special character'),
   body('referralCode').optional().trim()
 ], async (req, res) => {
+  const anonSupabase = createAnonClient();
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -81,6 +98,14 @@ router.post('/register', [
     }
 
     const { firstName, lastName, email, phone, password, referralCode } = req.body;
+
+    const platformSettings = await getPlatformSettings();
+    if (platformSettings.registrationEnabled === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'New customer registration is temporarily disabled.'
+      });
+    }
 
     // Check if user exists in public.users
     const { data: existingUser } = await supabase
@@ -199,6 +224,7 @@ router.post('/login', [
   body('email').isEmail().normalizeEmail(),
   body('password').notEmpty()
 ], async (req, res) => {
+  const anonSupabase = createAnonClient();
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -229,6 +255,14 @@ router.post('/login', [
       return res.status(403).json({
         success: false,
         message: 'Account has been deactivated'
+      });
+    }
+
+    const platformSettings = await getPlatformSettings();
+    if (platformSettings.maintenanceMode === true && !['admin', 'super_admin'].includes(user.role)) {
+      return res.status(503).json({
+        success: false,
+        message: 'Platform is currently undergoing scheduled maintenance. Please try again shortly.'
       });
     }
 
@@ -267,7 +301,7 @@ router.post('/login', [
       !authData?.session?.access_token ||
       !authData?.session?.refresh_token
     ) {
-      return rejectInvalidLogin(res);
+      return rejectInvalidLogin(res, anonSupabase);
     }
 
     const userId = authData.user.id;
@@ -295,15 +329,11 @@ router.post('/login', [
       let usedBackupCode = false;
       if (!verified && Array.isArray(twoFactor.backupCodes) && twoFactorCode) {
         const hashedBackupCode = hashBackupCode(twoFactorCode);
-        const backupCodeIndex = twoFactor.backupCodes.indexOf(hashedBackupCode);
-        usedBackupCode = backupCodeIndex !== -1;
-        if (usedBackupCode) {
-          twoFactor.backupCodes = twoFactor.backupCodes.filter((_, index) => index !== backupCodeIndex);
-          await supabase
-            .from('users')
-            .update({ two_factor_auth: twoFactor })
-            .eq('id', user.id);
-        }
+        const { data: consumed, error: consumeError } = await supabase.rpc('consume_backup_code', {
+          p_user_id: user.id, p_hash: hashedBackupCode
+        });
+        if (consumeError) throw consumeError;
+        usedBackupCode = consumed === true;
       }
 
       if (!verified && !usedBackupCode) {
@@ -314,6 +344,8 @@ router.post('/login', [
         });
       }
     }
+
+    if (twoFactor.enabled) await approveSession(authData.session.access_token, user.id);
 
     // Reset login attempts and set last login details
     await supabase.from('users').update({
@@ -361,7 +393,7 @@ router.post('/login', [
 router.post('/logout', auth, async (req, res) => {
   try {
     // Supabase handles session token invalidation natively via signout
-    await supabase.auth.signOut();
+    await supabase.auth.admin.signOut(req.token, 'local');
     logger.info(`User logged out: ${req.user.email}`);
     
     res.json({
@@ -400,6 +432,9 @@ router.get('/profile', auth, async (req, res) => {
         dateOfBirth: req.user.date_of_birth,
         address: req.user.address,
         kycStatus: req.user.kyc_status,
+        bvnVerified: Boolean(req.user.bvn_verified),
+        hasBvn: Boolean(req.user.bvn_number),
+        kycDocuments: Array.isArray(req.user.kyc_documents) ? req.user.kyc_documents : [],
         role: req.user.role,
         isEmailVerified: req.user.is_email_verified,
         isPhoneVerified: req.user.is_phone_verified,
@@ -440,6 +475,7 @@ router.put('/profile', auth, async (req, res) => {
     if (req.body.preferences) {
       const { currency, language, notifications } = req.body.preferences;
       updates.preferences = {
+        ...(req.user.preferences || {}),
         currency: currency || 'NGN',
         language: language || 'en',
         notifications: {
@@ -491,6 +527,7 @@ router.post('/change-password', auth, [
     .matches(/[0-9]/).withMessage('Must contain at least one number')
     .matches(/[!@#$%^&*(),.?":{}|<>]/).withMessage('Must contain at least one special character')
 ], async (req, res) => {
+  const anonSupabase = createAnonClient();
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -529,7 +566,7 @@ router.post('/change-password', auth, [
     }
 
     // Revoke all sessions to force re-login (handled by admin API)
-    await supabase.auth.admin.signOut(req.user.id);
+    await supabase.auth.admin.signOut(req.token, 'global');
 
     // Send email notification (SendGrid)
     await sendEmail({
@@ -768,6 +805,9 @@ router.post('/transaction-pin/reset-confirm', auth, [
 // @access  Private
 router.post('/2fa/setup', auth, async (req, res) => {
   try {
+    if (req.user.two_factor_auth?.enabled) {
+      return res.status(409).json({ success: false, message: 'Disable existing two-factor authentication before setting it up again.' });
+    }
     // Generate secret
     const secret = speakeasy.generateSecret({
       name: `Nadi Digital (${req.user.email})`
@@ -840,10 +880,10 @@ router.post('/2fa/verify', auth, async (req, res) => {
       crypto.createHash('sha256').update(code).digest('hex')
     );
     
-    await supabase
-      .from('users')
-      .update({ two_factor_auth: twoFactor })
-      .eq('id', req.user.id);
+    await approveSession(req.token, req.user.id);
+    const { error: enableError } = await supabase.from('users')
+      .update({ two_factor_auth: twoFactor }).eq('id', req.user.id);
+    if (enableError) throw enableError;
 
     res.json({
       success: true,
@@ -1016,6 +1056,227 @@ router.post('/reset-password', [
       success: false,
       message: 'Failed to reset password'
     });
+  }
+});
+
+// @route   POST /api/v1/auth/kyc/bvn
+// @desc    Submit or verify 11-digit BVN for virtual account unlocking
+// @access  Private
+router.post('/kyc/bvn', auth, [
+  body('bvn').trim().matches(/^\d{11}$/).withMessage('BVN must be exactly 11 digits')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, message: errors.array()[0].msg, errors: errors.array() });
+    }
+
+    const { bvn } = req.body;
+    let bvnVerified = false;
+    let kycStatus = req.user.kyc_status === 'verified' ? 'verified' : 'in_review';
+
+    if (process.env.FLUTTERWAVE_BVN_VERIFY_ENABLED === 'true' && process.env.FLUTTERWAVE_SECRET_KEY) {
+      try {
+        const flwRes = await axios.get(`https://api.flutterwave.com/v3/kyc/bvns/${bvn}`, {
+          headers: { Authorization: `Bearer ${process.env.FLUTTERWAVE_SECRET_KEY}` },
+          timeout: 15000
+        });
+        if (flwRes.data?.status === 'success' && flwRes.data?.data) {
+          bvnVerified = true;
+          kycStatus = 'verified';
+        } else {
+          return res.status(400).json({ success: false, message: 'BVN verification failed with provider.' });
+        }
+      } catch (flwError) {
+        logger.warn('Flutterwave BVN verification error:', flwError.response?.data || flwError.message);
+        return res.status(400).json({ success: false, message: 'Unable to verify BVN with payment provider.' });
+      }
+    }
+
+    const { error } = await supabase
+      .from('users')
+      .update({
+        bvn_number: bvn,
+        bvn_verified: bvnVerified,
+        kyc_status: kycStatus,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', req.user.id);
+
+    if (error) throw error;
+
+    await createNotification({
+      user: req.user.id,
+      type: 'account',
+      title: bvnVerified ? 'BVN Verified' : 'BVN Submitted',
+      message: bvnVerified
+        ? 'Your BVN has been verified. You can now generate a dedicated virtual bank account.'
+        : 'Your BVN has been submitted and is currently under review.',
+      relatedTo: { table: 'users', id: req.user.id }
+    }).catch(() => undefined);
+
+    res.json({
+      success: true,
+      bvnVerified,
+      kycStatus,
+      message: bvnVerified
+        ? 'BVN verified successfully. Virtual accounts are now unlocked.'
+        : 'BVN submitted for review. You will be notified once verified.'
+    });
+  } catch (error) {
+    logger.error('Submit BVN error:', error);
+    res.status(500).json({ success: false, message: 'Failed to submit BVN' });
+  }
+});
+
+// @route   POST /api/v1/auth/kyc/submit
+// @desc    Submit KYC identity document details for review
+// @access  Private
+router.post('/kyc/submit', auth, [
+  body('idType').trim().notEmpty().withMessage('ID type is required'),
+  body('idNumber').trim().isLength({ min: 4, max: 64 }).withMessage('Valid ID number is required'),
+  body('documentUrl').optional().trim()
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, message: errors.array()[0].msg, errors: errors.array() });
+    }
+
+    const { idType, idNumber, documentUrl } = req.body;
+    if (!['nin', 'passport', 'drivers_license', 'voters_card'].includes(idType)) {
+      return res.status(400).json({ success: false, message: 'Invalid ID type' });
+    }
+    if (documentUrl) {
+      try {
+        new URL(documentUrl);
+      } catch {
+        return res.status(400).json({ success: false, message: 'Document URL must be a valid URL' });
+      }
+    }
+    const existingDocs = Array.isArray(req.user.kyc_documents) ? req.user.kyc_documents : [];
+    const nextDocs = [
+      ...existingDocs,
+      {
+        id: `kyc-${Date.now()}`,
+        idType,
+        idNumber: idNumber.trim(),
+        documentUrl: documentUrl || null,
+        status: 'in_review',
+        submittedAt: new Date().toISOString()
+      }
+    ];
+
+    const nextStatus = req.user.kyc_status === 'verified' ? 'verified' : 'in_review';
+    const { error } = await supabase
+      .from('users')
+      .update({
+        kyc_documents: nextDocs,
+        kyc_status: nextStatus,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', req.user.id);
+
+    if (error) throw error;
+
+    await createNotification({
+      user: req.user.id,
+      type: 'account',
+      title: 'KYC Documents Submitted',
+      message: `Your ${idType.replace('_', ' ').toUpperCase()} details have been received for verification.`,
+      relatedTo: { table: 'users', id: req.user.id }
+    }).catch(() => undefined);
+
+    res.json({
+      success: true,
+      kycStatus: nextStatus,
+      kycDocuments: nextDocs,
+      message: 'KYC details submitted for review.'
+    });
+  } catch (error) {
+    logger.error('Submit KYC error:', error);
+    res.status(500).json({ success: false, message: 'Failed to submit KYC details' });
+  }
+});
+
+const EMAIL_VERIFY_SECRET = () => process.env.EMAIL_VERIFICATION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'nadi-email-verify-fallback';
+
+function signEmailVerifyToken(userId, email, expiresAt) {
+  return crypto
+    .createHmac('sha256', EMAIL_VERIFY_SECRET())
+    .update(`${userId}:${email}:${expiresAt}`)
+    .digest('hex');
+}
+
+// @route   POST /api/v1/auth/email/send-verification
+// @desc    Send email verification link to current user
+// @access  Private
+router.post('/email/send-verification', auth, async (req, res) => {
+  try {
+    if (req.user.is_email_verified) {
+      return res.json({ success: true, alreadyVerified: true, message: 'Email is already verified.' });
+    }
+
+    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    const sig = signEmailVerifyToken(req.user.id, req.user.email, expiresAt);
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
+    const verifyUrl = `${frontendUrl}/dashboard?verifyEmail=${encodeURIComponent(`${req.user.id}.${expiresAt}.${sig}`)}`;
+
+    await sendEmail({
+      to: req.user.email,
+      template: 'email-verification',
+      data: {
+        name: req.user.first_name || 'Customer',
+        verifyUrl
+      }
+    });
+
+    res.json({ success: true, message: `Verification email sent to ${req.user.email}` });
+  } catch (error) {
+    logger.error('Send email verification error:', error);
+    res.status(500).json({ success: false, message: 'Failed to send verification email' });
+  }
+});
+
+// @route   POST /api/v1/auth/email/verify
+// @desc    Verify user email with signed token
+// @access  Private
+router.post('/email/verify', auth, [
+  body('token').trim().notEmpty().withMessage('Verification token is required')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, message: errors.array()[0].msg });
+    }
+
+    const parts = String(req.body.token).split('.');
+    if (parts.length !== 3) {
+      return res.status(400).json({ success: false, message: 'Invalid verification token format' });
+    }
+
+    const [userId, expiresStr, sig] = parts;
+    const expiresAt = Number(expiresStr);
+    if (userId !== req.user.id || !Number.isFinite(expiresAt) || Date.now() > expiresAt) {
+      return res.status(400).json({ success: false, message: 'Verification token is invalid or expired' });
+    }
+
+    const expectedSig = signEmailVerifyToken(req.user.id, req.user.email, expiresAt);
+    if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+      return res.status(400).json({ success: false, message: 'Invalid verification signature' });
+    }
+
+    const { error } = await supabase
+      .from('users')
+      .update({ is_email_verified: true, updated_at: new Date().toISOString() })
+      .eq('id', req.user.id);
+
+    if (error) throw error;
+
+    res.json({ success: true, isEmailVerified: true, message: 'Email verified successfully!' });
+  } catch (error) {
+    logger.error('Verify email error:', error);
+    res.status(500).json({ success: false, message: 'Failed to verify email' });
   }
 });
 

@@ -3,8 +3,24 @@ const router = express.Router();
 
 const supabase = require('../utils/supabase');
 const { auth, authorize } = require('../middleware/auth');
-const { createNotification } = require('../services/notification');
+const { createNotification, sendBulkNotifications } = require('../services/notification');
 const logger = require('../utils/logger');
+
+async function logAdminAction(req, action, targetType, targetId, details = {}) {
+  try {
+    await supabase.from('admin_audit_logs').insert({
+      admin_id: req.user?.id || null,
+      admin_email: req.user?.email || null,
+      action,
+      target_type: targetType || null,
+      target_id: targetId ? String(targetId) : null,
+      details,
+      ip_address: req.ip || req.headers?.['x-forwarded-for'] || null
+    });
+  } catch (err) {
+    logger.warn('Audit log write warning:', err.message);
+  }
+}
 
 const DEFAULT_OPERATIONAL_SETTINGS = {
   giftcards: {
@@ -119,56 +135,6 @@ function parsePositiveNumber(value, fallback = 0) {
   return Number.isFinite(numeric) && numeric > 0 ? numeric : fallback;
 }
 
-function bucketLabel(date, granularity) {
-  const current = new Date(date);
-  if (granularity === 'monthly') {
-    return `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}`;
-  }
-  if (granularity === 'weekly') {
-    const firstDay = new Date(current.getFullYear(), 0, 1);
-    const week = Math.ceil((((current - firstDay) / 86400000) + firstDay.getDay() + 1) / 7);
-    return `${current.getFullYear()}-W${String(week).padStart(2, '0')}`;
-  }
-  return current.toISOString().slice(0, 10);
-}
-
-function groupTransactionSeries(rows, granularity) {
-  const groups = {};
-  (rows || []).forEach(row => {
-    const label = bucketLabel(row.created_at, granularity);
-    if (!groups[label]) {
-      groups[label] = { label, count: 0, volume: 0, completed: 0, failed: 0 };
-    }
-    groups[label].count += 1;
-    groups[label].volume += Number(row.amount || 0);
-    if (row.status === 'completed') groups[label].completed += 1;
-    if (row.status === 'failed') groups[label].failed += 1;
-  });
-  return Object.values(groups).sort((a, b) => a.label.localeCompare(b.label));
-}
-
-function groupUserSeries(rows, granularity) {
-  const groups = {};
-  (rows || []).forEach(row => {
-    const label = bucketLabel(row.created_at, granularity);
-    if (!groups[label]) {
-      groups[label] = { label, registrations: 0, active: 0, verified: 0 };
-    }
-    groups[label].registrations += 1;
-    if (row.is_active) groups[label].active += 1;
-    if (row.kyc_status === 'verified') groups[label].verified += 1;
-  });
-  return Object.values(groups).sort((a, b) => a.label.localeCompare(b.label));
-}
-
-function countBy(rows, key) {
-  return (rows || []).reduce((acc, row) => {
-    const value = row[key] || 'unknown';
-    acc[value] = (acc[value] || 0) + 1;
-    return acc;
-  }, {});
-}
-
 function sanitizeSupportTicket(ticket) {
   if (!ticket) return ticket;
   return {
@@ -246,8 +212,11 @@ router.get('/users/:id', async (req, res) => {
     }
 
     // Remove secrets
+    const hasBvn = /^\d{11}$/.test(user.bvn_number || '');
+    const bvnLast4 = hasBvn ? String(user.bvn_number).slice(-4) : null;
     delete user.transaction_pin;
     delete user.two_factor_auth;
+    delete user.bvn_number;
 
     const { data: wallet } = await supabase
       .from('wallets')
@@ -264,7 +233,11 @@ router.get('/users/:id', async (req, res) => {
 
     res.json({
       success: true,
-      user,
+      user: {
+        ...user,
+        has_bvn: hasBvn,
+        bvn_last4: bvnLast4
+      },
       wallet,
       recentTransactions
     });
@@ -279,13 +252,34 @@ router.get('/users/:id', async (req, res) => {
 // @access  Admin
 router.put('/users/:id', async (req, res) => {
   try {
-    const allowedUpdates = ['isActive', 'kycStatus', 'role', 'accountType'];
     const updates = {};
 
-    if (req.body.isActive !== undefined) updates.is_active = req.body.isActive;
-    if (req.body.kycStatus) updates.kyc_status = req.body.kycStatus;
+    if (req.body.firstName !== undefined) updates.first_name = String(req.body.firstName).trim();
+    if (req.body.lastName !== undefined) updates.last_name = String(req.body.lastName).trim();
+    if (req.body.phone !== undefined) updates.phone = String(req.body.phone).trim();
+    if (req.body.isActive !== undefined) updates.is_active = Boolean(req.body.isActive);
+    if (req.body.isEmailVerified !== undefined) updates.is_email_verified = Boolean(req.body.isEmailVerified);
+    if (req.body.isPhoneVerified !== undefined) updates.is_phone_verified = Boolean(req.body.isPhoneVerified);
+    if (req.body.kycStatus) {
+      updates.kyc_status = req.body.kycStatus;
+      if (req.body.kycStatus === 'rejected') {
+        updates.bvn_verified = false;
+      } else if (req.body.kycStatus === 'verified') {
+        const { data: existingUser } = await supabase
+          .from('users')
+          .select('bvn_number')
+          .eq('id', req.params.id)
+          .maybeSingle();
+        if (/^\d{11}$/.test(existingUser?.bvn_number || '')) {
+          updates.bvn_verified = true;
+        }
+      }
+    }
     if (req.body.role) updates.role = req.body.role;
     if (req.body.accountType) updates.account_type = req.body.accountType;
+    if (Object.keys(updates).length > 0) {
+      updates.updated_at = new Date().toISOString();
+    }
 
     // Secure role promotion: Only super_admin can set/demote role to super_admin or admin
     if (updates.role) {
@@ -304,51 +298,164 @@ router.put('/users/:id', async (req, res) => {
       }
     }
 
-    const { data: user, error } = await supabase
-      .from('users')
-      .update(updates)
-      .eq('id', req.params.id)
-      .select()
-      .single();
+    let user = null;
+    if (Object.keys(updates).length > 0) {
+      const { data: updatedUser, error } = await supabase
+        .from('users')
+        .update(updates)
+        .eq('id', req.params.id)
+        .select()
+        .single();
 
-    if (error || !user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+      if (error || !updatedUser) {
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+      user = updatedUser;
+    } else {
+      const { data: existing, error } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (error || !existing) {
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+      user = existing;
+    }
+
+    // Optional wallet freeze / limits updates
+    const walletUpdates = {};
+    if (req.body.walletFrozen !== undefined) {
+      walletUpdates.is_frozen = Boolean(req.body.walletFrozen);
+      walletUpdates.freeze_reason = req.body.walletFrozen ? (req.body.freezeReason || 'Frozen by administrator') : null;
+    }
+    if (req.body.limits && typeof req.body.limits === 'object') {
+      walletUpdates.limits = req.body.limits;
+    }
+    if (Object.keys(walletUpdates).length > 0) {
+      walletUpdates.updated_at = new Date().toISOString();
+      await supabase
+        .from('wallets')
+        .update(walletUpdates)
+        .eq('user_id', req.params.id);
     }
 
     delete user.transaction_pin;
     delete user.two_factor_auth;
+    delete user.bvn_number;
 
-    logger.info(`Admin ${req.user.email} updated user ${user.email}: ${JSON.stringify(updates)}`);
+    logger.info(`Admin ${req.user.email} updated user ${user.email}: ${JSON.stringify({ ...updates, ...walletUpdates })}`);
+    void logAdminAction(req, 'user.update', 'user', user.id, { updates, walletUpdates });
 
     // Dispatch real-time user notification on status / role / KYC changes
     if (updates.kyc_status) {
       await createNotification({
-        user_id: user.id,
+        user: user.id,
         type: 'account',
         title: `KYC Status: ${updates.kyc_status.toUpperCase()}`,
         message: updates.kyc_status === 'verified'
           ? 'Your KYC verification has been approved. You now have full platform access.'
           : `Your KYC status has been updated to ${updates.kyc_status}.`,
-        related_to: { table: 'users', id: user.id }
+        relatedTo: { table: 'users', id: user.id }
       }).catch(err => logger.error('User KYC update notification error:', err));
     }
 
     if (updates.is_active !== undefined) {
       await createNotification({
-        user_id: user.id,
+        user: user.id,
         type: 'account',
         title: updates.is_active ? 'Account Activated' : 'Account Deactivated',
         message: updates.is_active
           ? 'Your Nadi Digital account has been activated.'
           : 'Your Nadi Digital account has been deactivated by administrator.',
-        related_to: { table: 'users', id: user.id }
+        relatedTo: { table: 'users', id: user.id }
       }).catch(err => logger.error('User status update notification error:', err));
+    }
+
+    if (walletUpdates.is_frozen !== undefined) {
+      await createNotification({
+        user: user.id,
+        type: 'wallet',
+        title: walletUpdates.is_frozen ? 'Wallet Frozen' : 'Wallet Unfrozen',
+        message: walletUpdates.is_frozen
+          ? `Your wallet has been frozen. Reason: ${walletUpdates.freeze_reason}`
+          : 'Your wallet has been unfrozen by an administrator.',
+        relatedTo: { table: 'users', id: user.id }
+      }).catch(err => logger.error('User wallet freeze notification error:', err));
     }
 
     res.json({ success: true, message: 'User updated', user });
   } catch (error) {
     logger.error('Admin update user error:', error);
     res.status(500).json({ success: false, message: 'Failed to update user' });
+  }
+});
+
+// @route   POST /api/v1/admin/users/:id/reset-pin
+// @desc    Clear user's transaction PIN so they can set a new one
+// @access  Admin
+router.post('/users/:id/reset-pin', async (req, res) => {
+  try {
+    const { data: user, error } = await supabase
+      .from('users')
+      .update({ transaction_pin: null, updated_at: new Date().toISOString() })
+      .eq('id', req.params.id)
+      .select('id, email')
+      .maybeSingle();
+
+    if (error || !user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    await createNotification({
+      user: user.id,
+      type: 'security',
+      title: 'Transaction PIN Reset',
+      message: 'An administrator has reset your Transaction PIN. Please set a new 4-digit PIN in Settings before transacting.',
+      relatedTo: { table: 'users', id: user.id }
+    }).catch(() => undefined);
+
+    logger.info(`Admin ${req.user.email} reset transaction PIN for ${user.email}`);
+    void logAdminAction(req, 'user.pin_reset', 'user', user.id, { email: user.email });
+    res.json({ success: true, message: 'Transaction PIN cleared. Customer can now set a new PIN.' });
+  } catch (error) {
+    logger.error('Admin reset user PIN error:', error);
+    res.status(500).json({ success: false, message: 'Failed to reset transaction PIN' });
+  }
+});
+
+// @route   POST /api/v1/admin/users/:id/notify
+// @desc    Send direct notification to a user
+// @access  Admin
+router.post('/users/:id/notify', async (req, res) => {
+  try {
+    const title = String(req.body.title || '').trim();
+    const message = String(req.body.message || '').trim();
+    if (!title || !message) {
+      return res.status(400).json({ success: false, message: 'Title and message are required' });
+    }
+
+    const result = await createNotification({
+      user: req.params.id,
+      type: req.body.type || 'account',
+      title,
+      message,
+      relatedTo: { table: 'users', id: req.params.id },
+      channels: {
+        inApp: true,
+        email: Boolean(req.body.sendEmail),
+        sms: Boolean(req.body.sendSms)
+      }
+    });
+
+    if (!result?.success) {
+      return res.status(400).json({ success: false, message: result?.error || 'Failed to send notification' });
+    }
+
+    res.json({ success: true, message: 'Notification sent to customer' });
+  } catch (error) {
+    logger.error('Admin notify user error:', error);
+    res.status(500).json({ success: false, message: 'Failed to send notification' });
   }
 });
 
@@ -581,10 +688,13 @@ router.patch('/transactions/:id/status', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Transaction not found' });
     }
 
+    if (status !== tx.status) {
+      return res.status(409).json({ success:false, message:'Use the order or provider reconciliation workflow to change a financial transaction.' });
+    }
     const updates = {
       status,
-      details: {
-        ...(tx.details || {}),
+      metadata: {
+        ...(tx.metadata || {}),
         resolvedBy: req.user.id,
         resolvedAt: new Date().toISOString(),
         adminNote: note || null
@@ -799,106 +909,19 @@ router.post('/giftcards/sales', async (req, res) => {
 });
 
 router.post('/giftcards/sales/:id/approve', async (req, res) => {
-  try {
-    const { note } = req.body;
-    const { data: sale, error: saleError } = await supabase
-      .from('user_giftcards')
-      .select('*')
-      .eq('id', req.params.id)
-      .eq('type', 'sell')
-      .maybeSingle();
-
-    if (saleError || !sale) return res.status(404).json({ success: false, message: 'Gift card sale not found' });
-    if (sale.status !== 'pending_review') {
-      return res.status(400).json({ success: false, message: `Sale is already ${sale.status}` });
-    }
-
-    const reference = sale.review?.reference || `GFT-APP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    const payoutAmount = Number(sale.payout_amount);
-    const { data: creditResult, error: creditError } = await supabase.rpc('execute_wallet_credit', {
-      p_user_id: sale.user_id,
-      p_amount: payoutAmount,
-      p_ref: reference,
-      p_type: 'giftcard_sale',
-      p_category: 'giftcard',
-      p_description: `Approved ${sale.card_currency} ${sale.card_value} ${sale.card_type} gift card sale`,
-      p_details: {
-        giftcardId: sale.id,
-        cardType: sale.card_type,
-        amount: sale.card_value,
-        currency: sale.card_currency
-      }
-    });
-
-    if (creditError || !creditResult?.success) {
-      logger.error('Gift card sale approval payout failed:', creditError);
-      return res.status(400).json({ success: false, message: creditError?.message || 'Payout failed' });
-    }
-
-    const { data: updated, error: updateError } = await supabase
-      .from('user_giftcards')
-      .update({
-        transaction_id: creditResult.tx_id,
-        status: 'approved',
-        review: {
-          ...(sale.review || {}),
-          reviewStatus: 'approved',
-          reviewedBy: req.user.id,
-          reviewedAt: new Date().toISOString(),
-          note: note || null
-        }
-      })
-      .eq('id', sale.id)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
-
-    res.json({ success: true, message: 'Gift card sale approved and wallet credited', sale: updated });
-  } catch (error) {
-    logger.error('Admin approve gift card sale error:', error);
-    res.status(500).json({ success: false, message: 'Failed to approve gift card sale' });
-  }
+  const { data, error } = await supabase.rpc('review_giftcard_sale', {
+    p_card_id:req.params.id, p_actor_id:req.user.id, p_approve:true, p_note:req.body.note || null
+  });
+  if (error || !data?.success) return res.status(400).json({ success:false, message:error?.message || 'Review failed' });
+  return res.json({ ...data, message:'Gift card review completed' });
 });
 
 router.post('/giftcards/sales/:id/reject', async (req, res) => {
-  try {
-    const { reason } = req.body;
-    const { data: sale, error: saleError } = await supabase
-      .from('user_giftcards')
-      .select('*')
-      .eq('id', req.params.id)
-      .eq('type', 'sell')
-      .maybeSingle();
-
-    if (saleError || !sale) return res.status(404).json({ success: false, message: 'Gift card sale not found' });
-    if (sale.status !== 'pending_review') {
-      return res.status(400).json({ success: false, message: `Sale is already ${sale.status}` });
-    }
-
-    const { data: updated, error: updateError } = await supabase
-      .from('user_giftcards')
-      .update({
-        status: 'rejected',
-        review: {
-          ...(sale.review || {}),
-          reviewStatus: 'rejected',
-          reviewedBy: req.user.id,
-          reviewedAt: new Date().toISOString(),
-          reason: reason || 'Card could not be verified'
-        }
-      })
-      .eq('id', sale.id)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
-
-    res.json({ success: true, message: 'Gift card sale rejected', sale: updated });
-  } catch (error) {
-    logger.error('Admin reject gift card sale error:', error);
-    res.status(500).json({ success: false, message: 'Failed to reject gift card sale' });
-  }
+  const { data, error } = await supabase.rpc('review_giftcard_sale', {
+    p_card_id:req.params.id, p_actor_id:req.user.id, p_approve:false, p_note:req.body.note || null
+  });
+  if (error || !data?.success) return res.status(400).json({ success:false, message:error?.message || 'Review failed' });
+  return res.json({ ...data, message:'Gift card review completed' });
 });
 
 router.put('/giftcards/rates/:cardType', authorize('super_admin'), async (req, res) => {
@@ -1059,73 +1082,11 @@ router.post('/logistics/shipments', async (req, res) => {
   }
 });
 
-router.get('/reports/overview', async (req, res) => {
-  try {
-    const days = Math.min(Math.max(parseInt(req.query.days || '90', 10) || 90, 7), 365);
-    const since = new Date();
-    since.setDate(since.getDate() - days);
-
-    const [transactionsRes, usersRes] = await Promise.all([
-      supabase
-        .from('transactions')
-        .select('id,created_at,amount,status,category,type,user_id')
-        .gte('created_at', since.toISOString())
-        .order('created_at', { ascending: true }),
-      supabase
-        .from('users')
-        .select('id,created_at,is_active,kyc_status,role,account_type')
-        .gte('created_at', since.toISOString())
-        .order('created_at', { ascending: true })
-    ]);
-
-    const firstError = transactionsRes.error || usersRes.error;
-    if (firstError) throw firstError;
-
-    const txRows = transactionsRes.data || [];
-    const userRows = usersRes.data || [];
-    const completedRows = txRows.filter(row => row.status === 'completed');
-    const volume = txRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-    const completedVolume = completedRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-
-    res.json({
-      success: true,
-      range: { days, since: since.toISOString(), generatedAt: new Date().toISOString() },
-      transactions: {
-        summary: {
-          total: txRows.length,
-          completed: completedRows.length,
-          failed: txRows.filter(row => row.status === 'failed').length,
-          pending: txRows.filter(row => row.status === 'pending').length,
-          volume,
-          completedVolume,
-          averageAmount: txRows.length ? volume / txRows.length : 0
-        },
-        daily: groupTransactionSeries(txRows, 'daily'),
-        weekly: groupTransactionSeries(txRows, 'weekly'),
-        monthly: groupTransactionSeries(txRows, 'monthly'),
-        byStatus: countBy(txRows, 'status'),
-        byCategory: countBy(txRows, 'category'),
-        byType: countBy(txRows, 'type')
-      },
-      users: {
-        summary: {
-          newUsers: userRows.length,
-          active: userRows.filter(row => row.is_active).length,
-          verified: userRows.filter(row => row.kyc_status === 'verified').length,
-          admins: userRows.filter(row => ['admin', 'super_admin'].includes(row.role)).length
-        },
-        daily: groupUserSeries(userRows, 'daily'),
-        weekly: groupUserSeries(userRows, 'weekly'),
-        monthly: groupUserSeries(userRows, 'monthly'),
-        byKyc: countBy(userRows, 'kyc_status'),
-        byRole: countBy(userRows, 'role'),
-        byAccountType: countBy(userRows, 'account_type')
-      }
-    });
-  } catch (error) {
-    logger.error('Admin reports overview error:', error);
-    res.status(500).json({ success: false, message: 'Failed to fetch reports overview' });
-  }
+router.get('/reports/overview', async (req,res) => {
+  const days = Math.min(Math.max(Number.parseInt(req.query.days || '90',10) || 90,7),365);
+  const {data,error} = await supabase.rpc('admin_report_overview',{ p_since:new Date(Date.now()-days*86400000).toISOString() });
+  if (error) return res.status(500).json({success:false,message:'Report unavailable'});
+  return res.json({success:true,...data,range:{...data.range,days}});
 });
 
 router.post('/fuel/orders', async (req, res) => {
@@ -1255,24 +1216,14 @@ router.patch('/fuel/orders/:id/status', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Assign an operator before dispatching this order' });
     }
 
-    let refundResult = null;
-    if (status === 'cancelled' && order.transaction_id) {
-      const refundAmount = Number(order.pricing?.total || 0);
-      const { data, error: refundError } = await supabase.rpc('refund_wallet_debit', {
-        p_tx_id: order.transaction_id,
-        p_user_id: order.user_id,
-        p_amount: refundAmount,
-        p_reason: note || 'Fuel/gas order cancelled by admin'
+    const refundResult = null;
+    if (status === 'cancelled') {
+      const { data, error } = await supabase.rpc('cancel_fulfillment_order', {
+        p_kind: 'fuel', p_order_id: order.id, p_actor_id: req.user.id,
+        p_reason: note || 'Order cancelled by administrator'
       });
-
-      if (refundError || data?.success === false) {
-        logger.error('Admin fuel cancellation refund failed:', refundError || data);
-        return res.status(400).json({
-          success: false,
-          message: refundError?.message || data?.message || 'Failed to refund cancelled fuel order'
-        });
-      }
-      refundResult = data;
+      if (error || !data?.success) return res.status(400).json({ success: false, message: error?.message || 'Cancellation failed' });
+      return res.json({ ...data, order: data.order, message: 'Order cancelled and funds refunded' });
     }
 
     const proof = proofUrl ? {
@@ -1313,6 +1264,7 @@ router.patch('/fuel/orders/:id/status', async (req, res) => {
       .from('fuel_orders')
       .update(updates)
       .eq('id', order.id)
+      .eq('status', order.status)
       .select()
       .single();
 
@@ -1497,16 +1449,17 @@ router.get('/analytics/dashboard', async (req, res) => {
       { count: activeUsers },
       { count: totalTransactions },
       { count: pendingTransactions },
-      { data: revenueRows }
+      { data: revenueReport, error: revenueError }
     ] = await Promise.all([
       supabase.from('users').select('*', { head: true, count: 'exact' }),
       supabase.from('users').select('*', { head: true, count: 'exact' }).eq('is_active', true),
       supabase.from('transactions').select('*', { head: true, count: 'exact' }),
       supabase.from('transactions').select('*', { head: true, count: 'exact' }).eq('status', 'pending'),
-      supabase.from('transactions').select('amount').eq('status', 'completed').eq('type', 'fee').gte('created_at', startOfMonth.toISOString())
+      supabase.rpc('admin_report_overview', { p_since:startOfMonth.toISOString() })
     ]);
 
-    const monthlyRevenue = revenueRows?.reduce((sum, row) => sum + parseFloat(row.amount), 0) || 0;
+    if (revenueError) throw revenueError;
+    const monthlyRevenue = revenueReport.transactions.summary.revenue;
 
     res.json({
       success: true,
@@ -1527,35 +1480,13 @@ router.get('/analytics/dashboard', async (req, res) => {
 // @route   GET /api/v1/admin/analytics/revenue
 // @desc    Get revenue report
 // @access  Admin
-router.get('/analytics/revenue', async (req, res) => {
-  try {
-    const { startDate, endDate } = req.query;
-    let query = supabase.from('transactions').select('created_at, amount').eq('status', 'completed');
-    
-    if (startDate) query = query.gte('created_at', new Date(startDate).toISOString());
-    if (endDate) query = query.lte('created_at', new Date(endDate).toISOString());
-
-    const { data: rows, error } = await query;
-    if (error) throw error;
-
-    // Group completed transaction revenues by day
-    const groups = {};
-    (rows || []).forEach(row => {
-      const dateStr = row.created_at.split('T')[0];
-      if (!groups[dateStr]) {
-        groups[dateStr] = { _id: dateStr, total: 0, count: 0 };
-      }
-      groups[dateStr].total += parseFloat(row.amount);
-      groups[dateStr].count += 1;
-    });
-
-    const revenue = Object.values(groups).sort((a, b) => a._id.localeCompare(b._id));
-
-    res.json({ success: true, revenue });
-  } catch (error) {
-    logger.error('Admin revenue report error:', error);
-    res.status(500).json({ success: false, message: 'Failed to fetch revenue report' });
-  }
+router.get('/analytics/revenue', async (req,res) => {
+  const since = new Date(req.query.startDate || Date.now()-90*86400000);
+  const until = new Date(req.query.endDate || Date.now());
+  if (!Number.isFinite(since.getTime()) || !Number.isFinite(until.getTime()) || until<=since) return res.status(400).json({success:false,message:'Invalid report dates'});
+  const {data,error} = await supabase.rpc('admin_report_overview',{p_since:since.toISOString(),p_until:until.toISOString()});
+  if(error) return res.status(500).json({success:false,message:'Report unavailable'});
+  return res.json({success:true,currency:'NGN',revenue:data.transactions.daily.map(row=>({_id:row.label,total:row.revenue,count:row.completed}))});
 });
 
 // @route   GET /api/v1/admin/settings
@@ -1600,6 +1531,7 @@ router.put('/settings', authorize('super_admin'), async (req, res) => {
     if (error) throw error;
 
     logger.info(`Admin ${req.user.email} updated platform settings: ${JSON.stringify(Object.keys(updates))}`);
+    void logAdminAction(req, 'settings.update', 'operational_settings', Object.keys(updates).join(','), { keys: Object.keys(updates) });
     res.json({ success: true, message: 'Settings updated', settings: await readOperationalSettings() });
   } catch (error) {
     logger.error('Update settings error:', error);
@@ -1610,90 +1542,126 @@ router.put('/settings', authorize('super_admin'), async (req, res) => {
 // @route   GET /api/v1/admin/export
 // @desc    Export transactions, users, or operations as CSV
 // @access  Admin
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[=+@\-\t\r]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
 router.get('/export', async (req, res) => {
   try {
     const { type = 'transactions' } = req.query;
-    let csvData = '';
-    const filename = `nadi_${type}_export_${Date.now()}.csv`;
-
+    const snapshot = new Date().toISOString();
+    const readAll = async (table, columns) => {
+      const rows = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from(table).select(columns)
+          .lte('created_at', snapshot).order('created_at', { ascending: false }).order('id')
+          .range(offset, offset + 499);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < 500) return rows;
+      }
+    };
+    let header, rows;
+    const customer = row => [row.user?.first_name, row.user?.last_name].filter(Boolean).join(' ');
     if (type === 'transactions') {
-      const { data: rows } = await supabase
-        .from('transactions')
-        .select('*, user:users(first_name, last_name, email, phone)')
-        .order('created_at', { ascending: false })
-        .limit(2000);
-
-      const header = ['Reference', 'Customer Name', 'Customer Email', 'Category', 'Type', 'Amount (NGN)', 'Status', 'Date Created', 'Description'];
-      const body = (rows || []).map(r => [
-        `"${r.reference || r.id}"`,
-        `"${(r.user?.first_name || '') + ' ' + (r.user?.last_name || '')}"`,
-        `"${r.user?.email || ''}"`,
-        `"${r.category || ''}"`,
-        `"${r.type || ''}"`,
-        r.amount || 0,
-        `"${r.status || ''}"`,
-        `"${r.created_at || ''}"`,
-        `"${(r.description || '').replace(/"/g, '""')}"`
-      ].join(','));
-
-      csvData = [header.join(','), ...body].join('\n');
+      header = ['Reference','Customer','Email','Category','Type','Amount','Currency','Status','Created','Description'];
+      rows = (await readAll('transactions','*, user:users(first_name,last_name,email)')).map(row =>
+        [row.reference,customer(row),row.user?.email,row.category,row.type,row.amount,row.currency,row.status,row.created_at,row.description]);
     } else if (type === 'users') {
-      const { data: rows } = await supabase
-        .from('users')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(2000);
-
-      const header = ['User ID', 'First Name', 'Last Name', 'Email', 'Phone', 'Role', 'KYC Status', 'Account Status', 'Date Joined'];
-      const body = (rows || []).map(r => [
-        `"${r.id}"`,
-        `"${r.first_name || ''}"`,
-        `"${r.last_name || ''}"`,
-        `"${r.email || ''}"`,
-        `"${r.phone || ''}"`,
-        `"${r.role || 'user'}"`,
-        `"${r.kyc_status || 'pending'}"`,
-        r.is_active ? 'Active' : 'Suspended',
-        `"${r.created_at || ''}"`
-      ].join(','));
-
-      csvData = [header.join(','), ...body].join('\n');
+      header = ['User ID','First Name','Last Name','Email','Phone','Role','KYC Status','Account Status','Joined'];
+      rows = (await readAll('users','id,first_name,last_name,email,phone,role,kyc_status,is_active,created_at')).map(row =>
+        [row.id,row.first_name,row.last_name,row.email,row.phone,row.role,row.kyc_status,row.is_active?'Active':'Suspended',row.created_at]);
     } else if (type === 'operations') {
-      const [logisticsRes, fuelRes] = await Promise.all([
-        supabase.from('shipments').select('*, user:users(first_name, last_name, email)').limit(1000),
-        supabase.from('fuel_orders').select('*, user:users(first_name, last_name, email)').limit(1000)
-      ]);
+      header = ['Order Number','Module','Customer','Status','Assigned','Created'];
+      rows = [];
+      for (const [table, module] of [['logistics_orders','Delivery'],['fuel_orders','Fuel & Gas']]) {
+        for (const row of await readAll(table,'*, user:users(first_name,last_name,email)')) {
+          rows.push([row.order_number,module,customer(row),row.status,row.assigned_to || row.assigned_driver || 'Unassigned',row.created_at]);
+        }
+      }
+    } else return res.status(400).json({ success:false, message:'Unsupported export type' });
+    res.setHeader('Content-Type','text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition',`attachment; filename="nadi_${type}_export_${Date.now()}.csv"`);
+    res.send([header,...rows].map(row => row.map(csvCell).join(',')).join('\r\n'));
+  } catch (error) {
+    logger.error('Export CSV error:',error);
+    res.status(500).json({ success:false, message:'Failed to export CSV' });
+  }
+});
 
-      const header = ['Order Number', 'Module', 'Customer', 'Status', 'Driver / Assigned', 'Date Created'];
-      const logisticsRows = (logisticsRes.data || []).map(s => [
-        `"${s.tracking_number || s.id}"`,
-        'Logistics Delivery',
-        `"${(s.user?.first_name || '') + ' ' + (s.user?.last_name || '')}"`,
-        `"${s.status || ''}"`,
-        `"${s.assigned_to || 'Unassigned'}"`,
-        `"${s.created_at || ''}"`
-      ].join(','));
+// @route   POST /api/v1/admin/notifications/broadcast
+// @desc    Broadcast an announcement or alert to a user segment
+// @access  Admin
+router.post('/notifications/broadcast', async (req, res) => {
+  try {
+    const title = String(req.body.title || '').trim();
+    const message = String(req.body.message || '').trim();
+    const segment = String(req.body.segment || 'all');
+    const type = String(req.body.type || 'announcement');
 
-      const fuelRows = (fuelRes.data || []).map(f => [
-        `"${f.order_number || f.id}"`,
-        'Fuel & Gas',
-        `"${(f.user?.first_name || '') + ' ' + (f.user?.last_name || '')}"`,
-        `"${f.status || ''}"`,
-        `"${f.assigned_driver || 'Unassigned'}"`,
-        `"${f.created_at || ''}"`
-      ].join(','));
-
-      csvData = [header.join(','), ...logisticsRows, ...fuelRows].join('\n');
-    } else {
-      return res.status(400).json({ success: false, message: 'Unsupported export type' });
+    if (!title || !message) {
+      return res.status(400).json({ success: false, message: 'Title and message are required' });
     }
 
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.status(200).send(csvData);
+    let query = supabase.from('users').select('id');
+    if (segment === 'active') query = query.eq('is_active', true);
+    else if (segment === 'kyc_pending') query = query.in('kyc_status', ['pending', 'in_review']);
+    else if (segment === 'drivers') query = query.eq('role', 'driver');
+
+    const { data: targets, error } = await query;
+    if (error) throw error;
+
+    const userIds = (targets || []).map((u) => u.id);
+    if (userIds.length === 0) {
+      return res.json({ success: true, count: 0, message: 'No matching users found for this segment.' });
+    }
+
+    const result = await sendBulkNotifications({
+      users: userIds,
+      type,
+      title,
+      message,
+      channels: { inApp: true }
+    });
+
+    if (!result?.success) {
+      throw new Error(result?.error || 'Failed to send broadcast');
+    }
+
+    void logAdminAction(req, 'notifications.broadcast', 'users', segment, { title, count: userIds.length });
+    res.json({ success: true, count: userIds.length, message: `Broadcast sent to ${userIds.length} user(s).` });
   } catch (error) {
-    logger.error('Export CSV error:', error);
-    res.status(500).json({ success: false, message: 'Failed to export CSV' });
+    logger.error('Broadcast notification error:', error);
+    res.status(500).json({ success: false, message: 'Failed to send broadcast notification' });
+  }
+});
+
+// @route   GET /api/v1/admin/audit-logs
+// @desc    Retrieve recent admin audit logs
+// @access  Admin
+router.get('/audit-logs', async (req, res) => {
+  try {
+    const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 50));
+    const action = req.query.action ? String(req.query.action).trim() : '';
+
+    let query = supabase
+      .from('admin_audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (action && action !== 'all') {
+      query = query.ilike('action', `${action}%`);
+    }
+
+    const { data: logs, error } = await query;
+    if (error) throw error;
+
+    res.json({ success: true, logs: logs || [] });
+  } catch (error) {
+    logger.error('Get audit logs error:', error);
+    res.status(500).json({ success: false, message: 'Failed to fetch audit logs' });
   }
 });
 

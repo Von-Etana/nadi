@@ -1,5 +1,6 @@
 const supabase = require('../utils/supabase');
 const logger = require('../utils/logger');
+const { hasVerifiedSession } = require('../services/mfaSession');
 
 // Verify JWT token with Supabase
 const auth = async (req, res, next) => {
@@ -54,6 +55,9 @@ const auth = async (req, res, next) => {
       });
     }
 
+    if (userProfile.two_factor_auth?.enabled && !await hasVerifiedSession(token, authUser.id)) {
+      return res.status(401).json({ success: false, message: 'Please sign in with two-factor authentication.' });
+    }
     // Attach user profile, auth user information, and token to request
     req.user = {
       ...userProfile,
@@ -105,7 +109,7 @@ const optionalAuth = async (req, res, next) => {
           .eq('id', authUser.id)
           .single();
 
-        if (userProfile && userProfile.is_active) {
+        if (userProfile && userProfile.is_active && (!userProfile.two_factor_auth?.enabled || await hasVerifiedSession(token, authUser.id))) {
           req.user = {
             ...userProfile,
             _id: userProfile.id,

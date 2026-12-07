@@ -17,6 +17,8 @@ import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
 import { walletApi } from '@/services/api';
 import { paymentService } from '@/services/payment';
+import { TransactionPinModal } from '@/components/TransactionPinModal';
+import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 
 interface WalletTabProps {
   balance: number;
@@ -30,6 +32,14 @@ export const WalletTab = ({
   setShowBalance 
 }: WalletTabProps) => {
   const { user } = useAuth();
+  const {
+    pinModalOpen,
+    pinModalTitle,
+    pinModalDescription,
+    requestPin,
+    handlePinSuccess,
+    closePinModal
+  } = usePinConfirmation();
   
   // Wallet state
   const [balance, setBalance] = useState(initialBalance);
@@ -46,7 +56,6 @@ export const WalletTab = ({
   // Transfer State
   const [transferRecipient, setTransferRecipient] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
-  const [transferPin, setTransferPin] = useState('');
   const [transferNarration, setTransferNarration] = useState('');
   const [transferLoading, setTransferLoading] = useState(false);
   const [transferSuccess, setTransferSuccess] = useState<string | null>(null);
@@ -57,7 +66,6 @@ export const WalletTab = ({
   const [selectedBank, setSelectedBank] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountName, setAccountName] = useState('');
-  const [withdrawPin, setWithdrawPin] = useState('');
   const [resolvingAccount, setResolvingAccount] = useState(false);
   const [withdrawLoading, setWithdrawLoading] = useState(false);
   const [withdrawSuccess, setWithdrawSuccess] = useState<string | null>(null);
@@ -216,13 +224,7 @@ export const WalletTab = ({
   };
 
   // Handle Transfer
-  const handleTransfer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!transferRecipient || !transferAmount || !transferPin) {
-      setTransferError('Please fill all required fields');
-      return;
-    }
-
+  const executeTransfer = async (pin: string) => {
     try {
       setTransferLoading(true);
       setTransferError(null);
@@ -232,7 +234,7 @@ export const WalletTab = ({
         recipient: transferRecipient,
         amount: parseFloat(transferAmount),
         narration: transferNarration || undefined,
-        transactionPin: transferPin
+        transactionPin: pin
       };
 
       const response = await walletApi.transfer(fullData);
@@ -241,7 +243,6 @@ export const WalletTab = ({
         setTransferSuccess(`Successfully transferred ₦${parseFloat(transferAmount).toLocaleString()} to recipient.`);
         setTransferRecipient('');
         setTransferAmount('');
-        setTransferPin('');
         setTransferNarration('');
         fetchWalletDetails();
       } else {
@@ -255,14 +256,20 @@ export const WalletTab = ({
     }
   };
 
-  // Handle Withdrawal
-  const handleWithdraw = async (e: React.FormEvent) => {
+  const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!withdrawAmount || !selectedBank || !accountNumber || !accountName || !withdrawPin) {
-      setWithdrawError('Please fill all required fields');
+    if (!transferRecipient || !transferAmount) {
+      setTransferError('Please fill all required fields');
       return;
     }
+    await requestPin(executeTransfer, {
+      title: 'Authorize Transfer',
+      description: `Enter your 4-digit PIN to send ₦${parseFloat(transferAmount).toLocaleString()}`
+    });
+  };
 
+  // Handle Withdrawal
+  const executeWithdraw = async (pin: string) => {
     try {
       setWithdrawLoading(true);
       setWithdrawError(null);
@@ -273,7 +280,7 @@ export const WalletTab = ({
         bankCode: selectedBank,
         accountNumber,
         accountName,
-        transactionPin: withdrawPin
+        transactionPin: pin
       });
 
       if (response.data && response.data.success) {
@@ -282,7 +289,6 @@ export const WalletTab = ({
         setAccountNumber('');
         setAccountName('');
         setSelectedBank('');
-        setWithdrawPin('');
         fetchWalletDetails();
       } else {
         setWithdrawError(response.error || 'Withdrawal failed');
@@ -293,6 +299,18 @@ export const WalletTab = ({
     } finally {
       setWithdrawLoading(false);
     }
+  };
+
+  const handleWithdraw = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!withdrawAmount || !selectedBank || !accountNumber || !accountName) {
+      setWithdrawError('Please fill all required fields');
+      return;
+    }
+    await requestPin(executeWithdraw, {
+      title: 'Authorize Bank Withdrawal',
+      description: `Enter your 4-digit PIN to withdraw ₦${parseFloat(withdrawAmount).toLocaleString()}`
+    });
   };
 
   return (
@@ -553,31 +571,16 @@ export const WalletTab = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#1a1a1a]">Amount</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#999] text-sm">₦</span>
-                    <Input
-                      type="number"
-                      placeholder="Amount"
-                      value={transferAmount}
-                      onChange={(e) => setTransferAmount(e.target.value)}
-                      className="pl-8 h-12 rounded-xl border-[#e2e2e2]"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#1a1a1a]">Transaction PIN</label>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#1a1a1a]">Amount</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#999] text-sm">₦</span>
                   <Input
-                    type="password"
-                    maxLength={4}
-                    placeholder="4-digit PIN"
-                    value={transferPin}
-                    onChange={(e) => setTransferPin(e.target.value.replace(/[^0-9]/g, ''))}
-                    className="h-12 rounded-xl border-[#e2e2e2]"
+                    type="number"
+                    placeholder="Enter amount"
+                    value={transferAmount}
+                    onChange={(e) => setTransferAmount(e.target.value)}
+                    className="pl-8 h-12 rounded-xl border-[#e2e2e2]"
                     required
                   />
                 </div>
@@ -666,31 +669,16 @@ export const WalletTab = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#1a1a1a]">Amount</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#999] text-sm">₦</span>
-                    <Input
-                      type="number"
-                      placeholder="Min ₦500"
-                      value={withdrawAmount}
-                      onChange={(e) => setWithdrawAmount(e.target.value)}
-                      className="pl-8 h-12 rounded-xl border-[#e2e2e2]"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#1a1a1a]">Transaction PIN</label>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#1a1a1a]">Amount</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#999] text-sm">₦</span>
                   <Input
-                    type="password"
-                    maxLength={4}
-                    placeholder="4-digit PIN"
-                    value={withdrawPin}
-                    onChange={(e) => setWithdrawPin(e.target.value.replace(/[^0-9]/g, ''))}
-                    className="h-12 rounded-xl border-[#e2e2e2]"
+                    type="number"
+                    placeholder="Min ₦500"
+                    value={withdrawAmount}
+                    onChange={(e) => setWithdrawAmount(e.target.value)}
+                    className="pl-8 h-12 rounded-xl border-[#e2e2e2]"
                     required
                   />
                 </div>
@@ -707,6 +695,14 @@ export const WalletTab = ({
           </div>
         </div>
       </div>
+
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={closePinModal}
+        onSuccess={handlePinSuccess}
+        title={pinModalTitle}
+        description={pinModalDescription}
+      />
     </div>
   );
 };

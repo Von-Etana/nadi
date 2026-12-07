@@ -64,6 +64,15 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
   });
   const [prefsLoading, setPrefsLoading] = useState(false);
 
+  // KYC & BVN state
+  const [bvnInput, setBvnInput] = useState('');
+  const [bvnLoading, setBvnLoading] = useState(false);
+  const [kycIdType, setKycIdType] = useState('nin');
+  const [kycIdNumber, setKycIdNumber] = useState('');
+  const [kycDocUrl, setKycDocUrl] = useState('');
+  const [kycLoading, setKycLoading] = useState(false);
+  const [emailVerifyLoading, setEmailVerifyLoading] = useState(false);
+
   // Load profile details & notification preferences
   const fetchPreferences = async () => {
     try {
@@ -723,6 +732,181 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                 })}
               </div>
             )}
+          </div>
+
+          {/* KYC, BVN & Email Verification */}
+          <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-[#1a1a1a]">Identity & KYC Verification</h3>
+                <p className="text-xs text-[#999]">Verify your BVN and ID to unlock virtual bank accounts</p>
+              </div>
+              <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase ${
+                user?.kycStatus === 'verified'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : user?.kycStatus === 'in_review'
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  : user?.kycStatus === 'rejected'
+                  ? 'bg-red-50 text-red-700 border border-red-200'
+                  : 'bg-slate-100 text-slate-600'
+              }`}>
+                {user?.kycStatus || 'pending'}
+              </span>
+            </div>
+
+            {/* Email Verification Banner */}
+            {user && user.isEmailVerified === false && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
+                <div className="text-xs text-amber-800">
+                  <p className="font-bold">Email not verified</p>
+                  <p>Verify {user.email} to secure account recovery.</p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={emailVerifyLoading}
+                  onClick={async () => {
+                    try {
+                      setEmailVerifyLoading(true);
+                      const res = await authApi.sendEmailVerification();
+                      if (res.data?.success) {
+                        toast.success(res.data.message || 'Verification email sent');
+                      } else {
+                        toast.error(res.error || 'Failed to send verification email');
+                      }
+                    } catch (err: any) {
+                      toast.error(err.message || 'Failed to send verification email');
+                    } finally {
+                      setEmailVerifyLoading(false);
+                    }
+                  }}
+                  className="bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs shrink-0"
+                >
+                  {emailVerifyLoading ? 'Sending...' : 'Send Link'}
+                </Button>
+              </div>
+            )}
+
+            {/* BVN Verification Form */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!/^\d{11}$/.test(bvnInput.trim())) {
+                  toast.error('Please enter a valid 11-digit BVN');
+                  return;
+                }
+                try {
+                  setBvnLoading(true);
+                  const res = await authApi.submitBvn(bvnInput.trim());
+                  if (res.data?.success) {
+                    toast.success(res.data.message || 'BVN submitted');
+                    updateUser({ kycStatus: res.data.kycStatus, bvnVerified: res.data.bvnVerified });
+                    setBvnInput('');
+                  } else {
+                    toast.error(res.error || 'Failed to submit BVN');
+                  }
+                } catch (err: any) {
+                  toast.error(err.message || 'Failed to submit BVN');
+                } finally {
+                  setBvnLoading(false);
+                }
+              }}
+              className="space-y-2.5 p-4 rounded-2xl bg-[#fcfcfc] border border-[#e2e2e2]/60"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#1a1a1a]">Bank Verification Number (BVN)</span>
+                {user?.bvnVerified && (
+                  <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" /> Verified
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  type="text"
+                  maxLength={11}
+                  placeholder={user?.hasBvn ? 'BVN on file (enter to update)' : 'Enter 11-digit BVN'}
+                  value={bvnInput}
+                  onChange={(e) => setBvnInput(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                  className="h-10 rounded-xl border-[#e2e2e2] text-xs font-mono"
+                />
+                <Button
+                  type="submit"
+                  disabled={bvnLoading || bvnInput.length !== 11}
+                  className="h-10 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs px-4 shrink-0"
+                >
+                  {bvnLoading ? 'Saving...' : 'Submit BVN'}
+                </Button>
+              </div>
+            </form>
+
+            {/* ID Document Form */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!kycIdNumber.trim()) {
+                  toast.error('Enter your ID number');
+                  return;
+                }
+                try {
+                  setKycLoading(true);
+                  const res = await authApi.submitKyc({
+                    idType: kycIdType,
+                    idNumber: kycIdNumber.trim(),
+                    documentUrl: kycDocUrl.trim() || undefined
+                  });
+                  if (res.data?.success) {
+                    toast.success(res.data.message || 'KYC submitted for review');
+                    updateUser({ kycStatus: res.data.kycStatus });
+                    setKycIdNumber('');
+                    setKycDocUrl('');
+                  } else {
+                    toast.error(res.error || 'Failed to submit KYC');
+                  }
+                } catch (err: any) {
+                  toast.error(err.message || 'Failed to submit KYC');
+                } finally {
+                  setKycLoading(false);
+                }
+              }}
+              className="space-y-3 p-4 rounded-2xl bg-[#fcfcfc] border border-[#e2e2e2]/60"
+            >
+              <span className="text-xs font-bold text-[#1a1a1a] block">Government ID Submission</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={kycIdType}
+                  onChange={(e) => setKycIdType(e.target.value)}
+                  className="h-10 rounded-xl border border-[#e2e2e2] bg-white px-3 text-xs text-[#1a1a1a]"
+                >
+                  <option value="nin">NIN (National ID)</option>
+                  <option value="passport">International Passport</option>
+                  <option value="drivers_license">Driver&apos;s License</option>
+                  <option value="voters_card">Voter&apos;s Card</option>
+                </select>
+                <Input
+                  type="text"
+                  placeholder="ID Number"
+                  value={kycIdNumber}
+                  onChange={(e) => setKycIdNumber(e.target.value)}
+                  className="h-10 rounded-xl border-[#e2e2e2] text-xs"
+                />
+              </div>
+              <Input
+                type="url"
+                placeholder="Document photo URL (optional)"
+                value={kycDocUrl}
+                onChange={(e) => setKycDocUrl(e.target.value)}
+                className="h-10 rounded-xl border-[#e2e2e2] text-xs"
+              />
+              <Button
+                type="submit"
+                disabled={kycLoading || !kycIdNumber.trim()}
+                variant="outline"
+                className="w-full h-10 rounded-xl border-[#ea580c] text-[#ea580c] hover:bg-orange-50 text-xs font-semibold"
+              >
+                {kycLoading ? 'Submitting...' : 'Submit ID for KYC Review'}
+              </Button>
+            </form>
           </div>
         </div>
       </div>

@@ -10,6 +10,8 @@ ALTER TABLE public.operational_settings ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS idx_operational_settings_updated_at
 ON public.operational_settings(updated_at DESC);
 
+-- PostgreSQL cannot replace a VOID function with a JSONB return type.
+DROP FUNCTION IF EXISTS public.refund_wallet_debit(UUID, UUID, NUMERIC, TEXT);
 CREATE OR REPLACE FUNCTION public.refund_wallet_debit(
     p_tx_id UUID,
     p_user_id UUID,

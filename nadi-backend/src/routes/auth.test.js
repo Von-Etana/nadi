@@ -25,6 +25,7 @@ jest.mock('../utils/logger', () => ({
 jest.mock('../services/email', () => ({
   sendEmail: jest.fn().mockResolvedValue(true)
 }));
+jest.mock('../services/mfaSession', () => ({ approveSession: jest.fn().mockResolvedValue(undefined) }));
 
 jest.mock('speakeasy', () => ({
   generateSecret: jest.fn(),
@@ -453,6 +454,7 @@ describe('Auth Router Test Suite', () => {
         error: null
       });
       speakeasy.totp.verify.mockReturnValue(false);
+      mockSupabase.rpc.mockResolvedValue({ data: true, error: null });
 
       setupMockReqRes({
         email: 'mfa@example.com',
@@ -463,13 +465,10 @@ describe('Auth Router Test Suite', () => {
       const handler = getRouteHandler('/login', 'post');
       await handler(req, res);
 
-      expect(update).toHaveBeenCalledWith({
-        two_factor_auth: {
-          enabled: true,
-          secret: 'BASE32SECRET',
-          backupCodes: []
-        }
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('consume_backup_code', {
+        p_user_id: 'user-2', p_hash: hashedBackupCode
       });
+      expect(require('../services/mfaSession').approveSession).toHaveBeenCalledWith('access-token', 'user-2');
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
         success: true,
         token: 'access-token',

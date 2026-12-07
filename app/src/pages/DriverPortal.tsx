@@ -314,7 +314,7 @@ export const DriverPortal: React.FC = () => {
                   {/* Action Workflow Buttons */}
                   {activeTab === 'active' && (
                     <div className="pt-2 border-t border-slate-100 flex flex-col gap-2 sm:flex-row">
-                      {['pending', 'assigned', 'processing'].includes(task.status) && (
+                      {['pending', 'created', 'order_created', 'assigned', 'processing'].includes(task.status) && (
                         <Button
                           disabled={actionLoading}
                           onClick={() => handleUpdateStatus(task, 'accepted')}
@@ -327,7 +327,7 @@ export const DriverPortal: React.FC = () => {
                       {task.status === 'accepted' && (
                         <Button
                           disabled={actionLoading}
-                          onClick={() => handleUpdateStatus(task, 'picked_up')}
+                          onClick={() => handleUpdateStatus(task, task.module === 'fuel' ? 'dispatched' : 'picked_up')}
                           className="w-full bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold"
                         >
                           Confirm Pick Up
@@ -344,7 +344,7 @@ export const DriverPortal: React.FC = () => {
                         </Button>
                       )}
 
-                      {task.status === 'in_transit' && (
+                      {['in_transit', 'dispatched'].includes(task.status) && (
                         <Button
                           disabled={actionLoading}
                           onClick={() => setPodTask(task)}

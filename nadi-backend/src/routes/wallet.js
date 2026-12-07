@@ -68,7 +68,7 @@ router.get('/virtual-account', auth, async (req, res) => {
 
     if (walletError) throw walletError;
 
-    if (wallet?.virtual_account?.accountNumber) {
+    if (wallet?.virtual_account?.accountNumber && wallet.virtual_account.provider === 'flutterwave') {
       return res.json({
         success: true,
         virtualAccount: wallet.virtual_account,
@@ -76,6 +76,9 @@ router.get('/virtual-account', auth, async (req, res) => {
       });
     }
 
+    if (!req.user.bvn_verified || !/^\d{11}$/.test(req.user.bvn_number || '')) {
+      return res.status(400).json({ success: false, message: 'Verify your BVN before creating a bank account.' });
+    }
     // 2. Generate account if missing
     let virtualAccount = null;
     const ref = `VA-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -87,9 +90,9 @@ router.get('/virtual-account', auth, async (req, res) => {
           {
             email: req.user.email,
             is_permanent: true,
-            bvn: req.user.bvn_number || '22222222222',
+            bvn: req.user.bvn_number,
             tx_ref: ref,
-            phonenumber: req.user.phone || '08000000000',
+            phonenumber: req.user.phone,
             firstname: req.user.first_name,
             lastname: req.user.last_name,
             narration: `Nadi Digital - ${req.user.first_name} ${req.user.last_name}`
@@ -120,29 +123,13 @@ router.get('/virtual-account', auth, async (req, res) => {
       }
     }
 
-    // Fallback if Flutterwave API key is not live/configured in local test env
-    if (!virtualAccount) {
-      const userHash = req.user.id.replace(/-/g, '').substring(0, 8);
-      const numericAcc = (parseInt(userHash, 16) % 9000000000 + 1000000000).toString();
-
-      virtualAccount = {
-        bankName: 'Wema Bank',
-        accountNumber: numericAcc,
-        accountName: `Nadi - ${req.user.first_name} ${req.user.last_name}`,
-        provider: 'nadi_sandbox',
-        reference: ref,
-        createdAt: new Date().toISOString()
-      };
+    if (!virtualAccount?.accountNumber) {
+      return res.status(503).json({ success: false, message: 'Bank account creation is unavailable. Please try again later.' });
     }
-
-    // 3. Save to database
-    await supabase
-      .from('wallets')
-      .update({
-        virtual_account: virtualAccount,
-        updated_at: new Date().toISOString()
-      })
+    const { error: saveError } = await supabase.from('wallets')
+      .update({ virtual_account: virtualAccount, updated_at: new Date().toISOString() })
       .eq('user_id', req.user.id);
+    if (saveError) throw saveError;
 
     res.json({
       success: true,
@@ -412,19 +399,19 @@ router.post('/transfer', auth, [
 
     // Send notifications
     await createNotification({
-      user_id: req.user.id,
+      user: req.user.id,
       type: 'transaction',
       title: 'Transfer Successful',
       message: `You sent ₦${amount.toLocaleString()} to ${recipientName}`,
-      related_to: { table: 'transactions', id: txResult.sender_tx_id }
+      relatedTo: { table: 'transactions', id: txResult.sender_tx_id }
     }).catch(err => logger.error('Failed to notify sender:', err));
 
     await createNotification({
-      user_id: recipientUser.id,
+      user: recipientUser.id,
       type: 'transaction',
       title: 'Money Received',
       message: `You received ₦${amount.toLocaleString()} from ${senderName}`,
-      related_to: { table: 'transactions', id: txResult.recipient_tx_id }
+      relatedTo: { table: 'transactions', id: txResult.recipient_tx_id }
     }).catch(err => logger.error('Failed to notify recipient:', err));
 
     res.json({

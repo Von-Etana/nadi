@@ -32,7 +32,7 @@ async function getAccessToken(audienceType) {
     return tokenCache.giftcards;
   }
 
-  if (!CLIENT_SECRET) {
+  if (!CLIENT_SECRET || !CLIENT_ID) {
     throw new Error('Reloadly credentials are not configured');
   }
 
@@ -43,12 +43,6 @@ async function getAccessToken(audienceType) {
   };
   const audience = audienceMap[audienceType] || TOPUPS_AUDIENCE;
 
-  // If no Client ID is configured, fallback to using Client Secret (API Key) directly
-  if (!CLIENT_ID) {
-    logger.warn(`RELOADLY_CLIENT_ID not found, using Client Secret directly as bearer token for ${audienceType}`);
-    return CLIENT_SECRET;
-  }
-
   try {
     const response = await axios.post(AUTH_URL, {
       client_id: CLIENT_ID,
@@ -56,6 +50,7 @@ async function getAccessToken(audienceType) {
       grant_type: 'client_credentials',
       audience: audience
     }, {
+      timeout: 15000,
       headers: { 'Content-Type': 'application/json' }
     });
 
@@ -118,6 +113,7 @@ async function orderGiftCard({ productId, quantity = 1, unitPrice, senderName, r
           }
         : undefined
     }, {
+      timeout: 15000,
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -127,7 +123,9 @@ async function orderGiftCard({ productId, quantity = 1, unitPrice, senderName, r
     return response.data;
   } catch (error) {
     logger.error('Reloadly Gift Card Order Error:', error.response?.data || error.message);
-    throw new Error(error.response?.data?.message || 'Gift card order failed');
+    const failure = new Error(error.response?.data?.message || 'Gift card order failed');
+    failure.definitiveRejection = [400, 401, 403, 404, 422].includes(error.response?.status);
+    throw failure;
   }
 }
 
@@ -145,6 +143,7 @@ async function sendTopup({ operatorId, amount, phoneNumber, customIdentifier }) 
       },
       customIdentifier
     }, {
+      timeout: 15000,
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -199,6 +198,7 @@ async function validateBillerAccount({ billerId, accountNumber }) {
       billerId,
       subscriberAccountNumber: accountNumber
     }, {
+      timeout: 15000,
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -222,6 +222,7 @@ async function payBill({ billerId, amount, accountNumber, referenceId }) {
       useLocalAmount: true,
       referenceId
     }, {
+      timeout: 15000,
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -259,6 +260,14 @@ async function getOperatorById(operatorId) {
 }
 
 module.exports = {
+  async giftCardRequest(path, params) {
+    const token = await getAccessToken('giftcards');
+    const response = await axios.get(`${GIFTCARDS_AUDIENCE}${path}`, {
+      params, timeout: 15000,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/com.reloadly.giftcards-v1+json' }
+    });
+    return response.data;
+  },
   sendTopup,
   getOperators,
   getBillers,

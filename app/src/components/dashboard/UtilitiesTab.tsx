@@ -15,8 +15,18 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { utilitiesApi } from '@/services/api';
+import { TransactionPinModal } from '@/components/TransactionPinModal';
+import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 
 export const UtilitiesTab = () => {
+  const {
+    pinModalOpen,
+    pinModalTitle,
+    pinModalDescription,
+    requestPin,
+    handlePinSuccess,
+    closePinModal
+  } = usePinConfirmation();
   const [categories, setCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   
@@ -168,8 +178,7 @@ export const UtilitiesTab = () => {
   };
 
   // Submit Bill Payment
-  const handlePayBill = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executePayBill = async () => {
     setPayError(null);
     setPaySuccess(null);
     setTokenGenerated(null);
@@ -178,12 +187,6 @@ export const UtilitiesTab = () => {
       setIsPaying(true);
 
       if (selectedCategory === 'airtime') {
-        if (!selectedProvider || !phoneNumber || !amount) {
-          setPayError('Please fill all required fields');
-          setIsPaying(false);
-          return;
-        }
-
         const res = await utilitiesApi.buyAirtime({
           network: selectedProvider,
           phoneNumber,
@@ -199,12 +202,6 @@ export const UtilitiesTab = () => {
         }
       } 
       else if (selectedCategory === 'data') {
-        if (!selectedProvider || !phoneNumber || !selectedPlan) {
-          setPayError('Please fill all required fields');
-          setIsPaying(false);
-          return;
-        }
-
         const res = await utilitiesApi.buyData({
           network: selectedProvider,
           phoneNumber,
@@ -220,13 +217,6 @@ export const UtilitiesTab = () => {
         }
       } 
       else {
-        // Utilities (Electricity, Cable, etc.)
-        if (!selectedProvider || !referenceNumber || !amount || !validatedCustomer) {
-          setPayError('Please validate account and fill in amount');
-          setIsPaying(false);
-          return;
-        }
-
         const res = await utilitiesApi.payBill({
           category: selectedCategory!,
           provider: selectedProvider,
@@ -252,6 +242,31 @@ export const UtilitiesTab = () => {
     } finally {
       setIsPaying(false);
     }
+  };
+
+  const handlePayBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPayError(null);
+    setPaySuccess(null);
+    setTokenGenerated(null);
+
+    if (selectedCategory === 'airtime' && (!selectedProvider || !phoneNumber || !amount)) {
+      setPayError('Please fill all required fields');
+      return;
+    }
+    if (selectedCategory === 'data' && (!selectedProvider || !phoneNumber || !selectedPlan)) {
+      setPayError('Please fill all required fields');
+      return;
+    }
+    if (selectedCategory !== 'airtime' && selectedCategory !== 'data' && (!selectedProvider || !referenceNumber || !amount || !validatedCustomer)) {
+      setPayError('Please validate account and fill in amount');
+      return;
+    }
+
+    await requestPin(executePayBill, {
+      title: 'Authorize Utility Payment',
+      description: 'Enter your 4-digit PIN to complete this bill payment'
+    });
   };
 
   return (
@@ -482,6 +497,14 @@ export const UtilitiesTab = () => {
           )}
         </div>
       )}
+
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={closePinModal}
+        onSuccess={handlePinSuccess}
+        title={pinModalTitle}
+        description={pinModalDescription}
+      />
     </div>
   );
 };
