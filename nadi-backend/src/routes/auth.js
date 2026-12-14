@@ -11,6 +11,7 @@ const supabase = require('../utils/supabase');
 const { auth } = require('../middleware/auth');
 const { approveSession } = require('../services/mfaSession');
 const { sendEmail } = require('../services/email');
+const { sendSMS } = require('../services/sms');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
 
@@ -124,14 +125,14 @@ router.post('/register', [
     // Handle referrer
     let referredBy = null;
     if (referralCode) {
-      const { data: referrer } = await supabase
+      const { data: referrer, error: referralError } = await supabase
         .from('users')
         .select('id')
         .eq('referral_code', referralCode)
         .maybeSingle();
-      if (referrer) {
-        referredBy = referrer.id;
-      }
+      if (referralError) throw referralError;
+      if (!referrer) return res.status(400).json({ success: false, message: 'Invalid referral code' });
+      referredBy = referrer.id;
     }
 
     // Create user in Supabase Auth (which triggers pg trigger to create public user profile + wallet)
@@ -710,27 +711,23 @@ router.post('/transaction-pin/verify', auth, [
 // @access  Private
 router.post('/transaction-pin/reset-request', auth, async (req, res) => {
   try {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiry = Date.now() + 10 * 60 * 1000; // 10 mins
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = crypto.createHash('sha256').update(`${req.user.id}:${otp}`).digest('hex');
+    const { data: accepted, error: challengeError } = await supabase.rpc('request_pin_reset', {
+      p_user_id: req.user.id, p_code_hash: codeHash
+    });
+    if (challengeError) throw challengeError;
+    if (!accepted) return res.status(429).json({ success: false, message: 'Please wait before requesting another reset code.' });
 
-    const { data: userProfile } = await supabase
+    const { data: userProfile, error: profileError } = await supabase
       .from('users')
-      .select('preferences, email, phone, first_name')
+      .select('email, phone, first_name')
       .eq('id', req.user.id)
       .maybeSingle();
-
-    const preferences = userProfile?.preferences || {};
-    preferences.security = preferences.security || {};
-    preferences.security.pinResetOtp = otp;
-    preferences.security.pinResetExpiry = expiry;
-
-    await supabase
-      .from('users')
-      .update({ preferences })
-      .eq('id', req.user.id);
+    if (profileError || !userProfile) throw profileError || new Error('Profile missing');
 
     // Send OTP via Email & SMS
-    await sendEmail({
+    const delivery = [sendEmail({
       to: req.user.email,
       subject: 'Transaction PIN Reset OTP - Nadi Digital',
       template: 'notification',
@@ -738,16 +735,19 @@ router.post('/transaction-pin/reset-request', auth, async (req, res) => {
         title: 'Transaction PIN Reset Request',
         message: `Your one-time authorization code to reset your Nadi Transaction PIN is: ${otp}. Valid for 10 minutes. Do not share this code with anyone.`
       }
-    }).catch(err => logger.warn('Failed to send PIN reset email:', err));
+    })];
 
     if (userProfile?.phone) {
-      await sendSMS({
+      delivery.push(sendSMS({
         to: userProfile.phone,
         message: `Your Nadi Transaction PIN Reset code is: ${otp}. Valid for 10 mins.`
-      }).catch(err => logger.warn('Failed to send PIN reset SMS:', err));
+      }));
     }
-
-    res.json({ success: true, message: 'Reset code sent to your registered email and phone' });
+    const results = await Promise.allSettled(delivery);
+    if (!results.some(result => result.status === 'fulfilled' && result.value !== false)) {
+      return res.status(503).json({ success: false, message: 'Could not deliver the reset code. Please try again later.' });
+    }
+    res.json({ success: true, message: 'Reset code sent to a registered contact method' });
   } catch (error) {
     logger.error('PIN reset request error:', error);
     res.status(500).json({ success: false, message: 'Failed to initiate PIN reset' });
@@ -768,30 +768,13 @@ router.post('/transaction-pin/reset-confirm', auth, [
     }
 
     const { otp, newPin } = req.body;
-    const { data: userProfile } = await supabase
-      .from('users')
-      .select('preferences')
-      .eq('id', req.user.id)
-      .maybeSingle();
-
-    const sec = userProfile?.preferences?.security;
-    if (!sec || sec.pinResetOtp !== otp || Date.now() > sec.pinResetExpiry) {
-      return res.status(400).json({ success: false, message: 'Invalid or expired OTP code' });
-    }
-
     const hashedPin = await bcrypt.hash(newPin, 12);
-    const preferences = userProfile?.preferences || {};
-    delete preferences.security.pinResetOtp;
-    delete preferences.security.pinResetExpiry;
-
-    await supabase
-      .from('users')
-      .update({
-        transaction_pin: hashedPin,
-        preferences,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', req.user.id);
+    const codeHash = crypto.createHash('sha256').update(`${req.user.id}:${otp}`).digest('hex');
+    const { data: confirmed, error: confirmError } = await supabase.rpc('confirm_pin_reset', {
+      p_user_id: req.user.id, p_code_hash: codeHash, p_pin_hash: hashedPin
+    });
+    if (confirmError) throw confirmError;
+    if (!confirmed) return res.status(400).json({ success: false, message: 'Invalid or expired OTP code' });
 
     res.json({ success: true, message: 'Transaction PIN has been reset successfully' });
   } catch (error) {

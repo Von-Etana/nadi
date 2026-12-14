@@ -1920,8 +1920,7 @@ const AdminDashboard = () => {
                               </div>
                               <div className="space-y-2">
                                 {card.currencies.map((curr) => {
-                                  const fallbackVal = curr === 'GBP' ? 950 : curr === 'EUR' ? 890 : 850;
-                                  const rateVal = currentCardRates[curr] ?? fallbackVal;
+                                  const rateVal = currentCardRates[curr] ?? '';
                                   return (
                                     <div key={curr} className="flex items-center justify-between gap-2">
                                       <Label className="text-xs font-semibold text-slate-600">{curr} Rate:</Label>
@@ -2016,33 +2015,6 @@ const AdminDashboard = () => {
                                     customPrices: {
                                       ...currentCustom,
                                       [coin]: raw === '' ? 0 : Number(raw)
-                                    }
-                                  });
-                                }}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="pt-2 border-t border-slate-100">
-                        <p className="text-xs font-bold text-slate-800 mb-2">Fallback Deposit Wallet Addresses (Used when Quidax sub-wallets are offline)</p>
-                        <div className="grid gap-3 sm:grid-cols-3">
-                          {(['btc', 'eth', 'usdt'] as const).map((coin) => (
-                            <div key={coin}>
-                              <Label className="uppercase">{coin} Deposit Address</Label>
-                              <Input
-                                type="text"
-                                className="font-mono text-xs"
-                                placeholder={`Enter ${coin.toUpperCase()} address`}
-                                value={settings.crypto?.adminWallets?.[coin] ?? ''}
-                                onChange={(event) => {
-                                  const currentWallets = settings.crypto?.adminWallets || {};
-                                  updateSettingsPath('crypto', {
-                                    ...(settings.crypto || {}),
-                                    adminWallets: {
-                                      ...currentWallets,
-                                      [coin]: event.target.value
                                     }
                                   });
                                 }}

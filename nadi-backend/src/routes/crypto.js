@@ -91,6 +91,14 @@ async function getResolvedMarketRates(cryptoSettings = {}) {
   };
 }
 
+async function getTradeRates() {
+  const rates = await quidaxService.getExecutableRates();
+  if (!['btc', 'eth', 'usdt'].every(symbol => Number.isFinite(rates[symbol]?.ask) && rates[symbol].ask > 0 && Number.isFinite(rates[symbol]?.bid) && rates[symbol].bid > 0)) {
+    throw new Error('Executable provider prices unavailable');
+  }
+  return rates;
+}
+
 // @route   GET /api/v1/crypto/assets
 // @desc    Get supported crypto assets and current balances
 // @access  Private
@@ -225,27 +233,6 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol);
     } catch (quidaxErr) {
       logger.warn(`Quidax address generation unavailable for ${symbol}:`, quidaxErr.message);
-      const cryptoSettings = await getCryptoSettings();
-      const adminWallet = cryptoSettings.adminWallets?.[symbol];
-      if (adminWallet && typeof adminWallet === 'string' && adminWallet.trim()) {
-        const cleanAddr = adminWallet.trim();
-        let fallbackQr = null;
-        try {
-          fallbackQr = await QRCode.toDataURL(cleanAddr);
-        } catch (qrErr) {
-          logger.warn('Failed to generate QR code for admin wallet:', qrErr);
-        }
-        return res.json({
-          success: true,
-          address: cleanAddr,
-          network: getNetworkForSymbol(symbol),
-          minDeposit: getMinDepositForSymbol(symbol),
-          qrCodeUrl: fallbackQr,
-          status: 'active',
-          source: 'admin_wallet',
-          message: 'Wallet address ready'
-        });
-      }
       return res.status(503).json({ success: false, message: 'Deposit address is temporarily unavailable. Please try again later.' });
     }
 
@@ -318,8 +305,8 @@ router.post('/buy', auth, [
     // 1. Fetch current price to calculate coin quantity with buy margin
     const cryptoSettings = await getCryptoSettings();
     const buyMargin = Number(cryptoSettings.buyMarginPercent ?? 1.5);
-    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
-    const basePrice = baseRates[symbol];
+    const baseRates = await getTradeRates();
+    const basePrice = baseRates[symbol].ask;
 
     if (!Number.isFinite(buyMargin) || buyMargin < 0) throw new Error('Invalid buy margin');
     const effectiveBuyPrice = basePrice * (1 + buyMargin / 100);
@@ -389,8 +376,8 @@ router.post('/sell', auth, [
     // 1. Fetch current price to calculate Naira payout with sell margin
     const cryptoSettings = await getCryptoSettings();
     const sellMargin = Number(cryptoSettings.sellMarginPercent ?? -1.5);
-    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
-    const basePrice = baseRates[symbol];
+    const baseRates = await getTradeRates();
+    const basePrice = baseRates[symbol].bid;
 
     if (!Number.isFinite(sellMargin) || sellMargin <= -100 || sellMargin > 0) throw new Error('Invalid sell margin');
     const effectiveSellPrice = basePrice * (1 + sellMargin / 100);
@@ -464,9 +451,9 @@ router.post('/swap', auth, [
 
     // 1. Fetch resolved rates (honoring admin overrides + live market fallback)
     const cryptoSettings = await getCryptoSettings();
-    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
-    const fromPrice = baseRates[fromSymbol];
-    const toPrice = baseRates[toSymbol];
+    const baseRates = await getTradeRates();
+    const fromPrice = baseRates[fromSymbol].bid;
+    const toPrice = baseRates[toSymbol].ask;
 
     const toQty = amount * (fromPrice / toPrice);
     const reference = `CRY-SWP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;

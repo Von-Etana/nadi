@@ -87,12 +87,15 @@ const Dashboard = () => {
       } catch (err: any) {
         toast.error(err.message || 'Email verification failed');
       } finally {
-        searchParams.delete('verifyEmail');
-        setSearchParams(searchParams, { replace: true });
+        setSearchParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.delete('verifyEmail');
+          return next;
+        }, { replace: true });
       }
     };
     void verify();
-  }, [searchParams, user?.id]);
+  }, [searchParams, user?.id, setSearchParams, updateUser]);
 
   // Close popovers on outside click
   useEffect(() => {

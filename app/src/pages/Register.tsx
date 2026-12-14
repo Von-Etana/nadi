@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Mail, Lock, User, Phone, ArrowLeft, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,6 +7,8 @@ import { useAuth } from '@/contexts/AuthContext';
 
 const Register = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const referralCode = searchParams.get('ref')?.trim() || undefined;
   const { register, isAuthenticated, user } = useAuth();
 
   const [showPassword, setShowPassword] = useState(false);
@@ -44,6 +46,10 @@ const Register = () => {
       setError('Passwords do not match');
       return;
     }
+    if (referralCode && !/^[A-Za-z0-9-]{3,64}$/.test(referralCode)) {
+      setError('This referral link is invalid. Please request a new link.');
+      return;
+    }
 
     const passwordRules = [
       formData.password.length >= 8,
@@ -67,6 +73,7 @@ const Register = () => {
         email: formData.email,
         phone: formData.phone,
         password: formData.password,
+        referralCode,
       });
       if (result.authenticated) {
         return;

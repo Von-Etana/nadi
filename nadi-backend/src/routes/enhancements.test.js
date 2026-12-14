@@ -110,7 +110,7 @@ describe('Notification, Crypto, Auth KYC/Email, and Admin Enhancements', () => {
     expect(mockSendSMS).toHaveBeenCalledTimes(1);
   });
 
-  test('crypto GET /prices falls back to CoinGecko + applies admin overrides, and GET /wallet/:asset uses adminWallets fallback', async () => {
+  test('crypto GET /prices reports informational fallback rates while wallet address fails closed', async () => {
     mockAxiosGet.mockResolvedValueOnce({
       data: {
         bitcoin: { ngn: 150000000, usd: 95000, ngn_24h_change: 2.345 },
@@ -129,8 +129,7 @@ describe('Notification, Crypto, Auth KYC/Email, and Admin Enhancements', () => {
                   value: {
                     buyMarginPercent: 2,
                     sellMarginPercent: -2,
-                    customPrices: { usdt: 1700 },
-                    adminWallets: { btc: 'bc1qfallbackadminwallet' }
+                    customPrices: { usdt: 1700 }
                   }
                 }
               })
@@ -164,9 +163,8 @@ describe('Notification, Crypto, Auth KYC/Email, and Admin Enhancements', () => {
     expect(priceRes.data.prices.USDT.source).toBe('admin_override');
 
     const walletRes = await makeReq(app, 'GET', '/api/v1/crypto/wallet/btc');
-    expect(walletRes.status).toBe(200);
-    expect(walletRes.data.address).toBe('bc1qfallbackadminwallet');
-    expect(walletRes.data.source).toBe('admin_wallet');
+    expect(walletRes.status).toBe(503);
+    expect(walletRes.data.address).toBeUndefined();
   });
 
   test('admin broadcast, audit-logs, and reset-pin endpoints work cleanly', async () => {

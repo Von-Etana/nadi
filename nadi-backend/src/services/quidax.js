@@ -25,6 +25,23 @@ class QuidaxService {
     }
   }
 
+  async getExecutableRates() {
+    this.ensureConfigured();
+    const symbols = ['btc', 'eth', 'usdt'];
+    const books = await Promise.all(symbols.map(symbol => this.client.get(`/markets/${symbol}ngn/order_book`, {
+      params: { ask_limit: 1, bids_limit: 1 }
+    })));
+    return Object.fromEntries(books.map((response, index) => {
+      const book = this.normalizeApiData(response);
+      const ask = Number(book?.asks?.[0]?.price ?? book?.asks?.[0]?.[0]);
+      const bid = Number(book?.bids?.[0]?.price ?? book?.bids?.[0]?.[0]);
+      if (!Number.isFinite(ask) || ask <= 0 || !Number.isFinite(bid) || bid <= 0) {
+        throw new Error(`Quidax order book unavailable for ${symbols[index]}`);
+      }
+      return [symbols[index], { ask, bid }];
+    }));
+  }
+
   normalizeApiData(response) {
     return response?.data?.data ?? response?.data;
   }

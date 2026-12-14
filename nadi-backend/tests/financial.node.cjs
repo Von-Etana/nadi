@@ -37,6 +37,21 @@ test('fresh migrations and privileged financial operations', async () => {
     await assert.rejects(db.query(`SELECT redeem_nadi_voucher('test-code',$1)`, [uid]), /already redeemed/);
     assert.equal(Number((await db.query(`SELECT naira_balance FROM wallets WHERE user_id=$1`, [uid])).rows[0].naira_balance), 1250);
     await db.query(`SELECT admin_report_overview(now()-interval '1 day')`);
+    assert.equal((await db.query(`SELECT request_pin_reset($1,'code-hash') AS accepted`, [uid])).rows[0].accepted, true);
+    assert.equal((await db.query(`SELECT request_pin_reset($1,'another-code') AS accepted`, [uid])).rows[0].accepted, false);
+    assert.equal((await db.query(`SELECT confirm_pin_reset($1,'wrong','pin-hash') AS confirmed`, [uid])).rows[0].confirmed, false);
+    assert.equal((await db.query(`SELECT confirm_pin_reset($1,'code-hash','pin-hash') AS confirmed`, [uid])).rows[0].confirmed, true);
+    assert.equal((await db.query(`SELECT confirm_pin_reset($1,'code-hash','pin-hash') AS confirmed`, [uid])).rows[0].confirmed, false);
+    await db.query(`UPDATE pin_reset_challenges SET requested_at=now()-interval '3 minutes' WHERE user_id=$1`, [uid]);
+    assert.equal((await db.query(`SELECT request_pin_reset($1,'limited-code') AS accepted`, [uid])).rows[0].accepted, true);
+    for (let attempt=0; attempt<5; attempt++) {
+      assert.equal((await db.query(`SELECT confirm_pin_reset($1,'wrong','another-pin') AS confirmed`, [uid])).rows[0].confirmed, false);
+    }
+    assert.equal((await db.query(`SELECT confirm_pin_reset($1,'limited-code','another-pin') AS confirmed`, [uid])).rows[0].confirmed, false);
+    await db.query(`UPDATE pin_reset_challenges SET requested_at=now()-interval '3 minutes' WHERE user_id=$1`, [uid]);
+    await db.query(`SELECT request_pin_reset($1,'expired-code')`, [uid]);
+    await db.query(`UPDATE pin_reset_challenges SET expires_at=now()-interval '1 second' WHERE user_id=$1`, [uid]);
+    assert.equal((await db.query(`SELECT confirm_pin_reset($1,'expired-code','another-pin') AS confirmed`, [uid])).rows[0].confirmed, false);
     const debit = (await db.query(`SELECT execute_wallet_debit($1,100,'cancel-test','purchase','logistics','Delivery') AS result`, [uid])).rows[0].result;
     const order = (await db.query(`INSERT INTO logistics_orders(order_number,user_id,transaction_id,pickup,delivery,package,pricing)
       VALUES ('delivery-test',$1,$2,'{}','{}','{}','{"paymentMethod":"wallet"}') RETURNING id`, [uid, debit.tx_id])).rows[0];
