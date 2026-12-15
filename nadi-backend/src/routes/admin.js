@@ -231,10 +231,17 @@ router.get('/users/:id', async (req, res) => {
       .order('created_at', { ascending: false })
       .limit(10);
 
+    const kycDocuments = await Promise.all((Array.isArray(user.kyc_documents) ? user.kyc_documents : []).map(async (document) => {
+      if (!document.documentPath?.startsWith(`${user.id}/`)) return document;
+      const { data } = await supabase.storage.from('kyc-documents').createSignedUrl(document.documentPath, 300);
+      return { ...document, documentUrl: data?.signedUrl || null };
+    }));
+
     res.json({
       success: true,
       user: {
         ...user,
+        kyc_documents: kycDocuments,
         has_bvn: hasBvn,
         bvn_last4: bvnLast4
       },

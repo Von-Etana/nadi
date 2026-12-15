@@ -22,6 +22,8 @@ jest.mock('express-validator', () => {
   const validator = jest.fn();
   validator.notEmpty = jest.fn().mockReturnValue(validator);
   validator.isLength = jest.fn().mockReturnValue(validator);
+  validator.isString = jest.fn().mockReturnValue(validator);
+  validator.matches = jest.fn().mockReturnValue(validator);
   validator.isFloat = jest.fn().mockReturnValue(validator);
   validator.isIn = jest.fn().mockReturnValue(validator);
   validator.equals = jest.fn().mockReturnValue(validator);
@@ -42,6 +44,7 @@ jest.mock('express-validator', () => {
 });
 
 // Import the router after setting up mocks
+process.env.FLUTTERWAVE_SECRET_KEY = 'test-flutterwave-key';
 const walletRouter = require('./wallet');
 
 // Helper to dynamically extract the actual route handler callback (always the last in stack)
@@ -336,6 +339,7 @@ describe('Wallet Router Test Suite', () => {
       });
 
       // Mock Flutterwave 400 Error (explicit rejection before processing)
+      supabase.rpc.mockResolvedValueOnce({ data: { success: true }, error: null });
       axios.post.mockRejectedValueOnce({
         response: {
           status: 400,

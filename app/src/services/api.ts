@@ -198,7 +198,10 @@ export const authApi = {
     return httpClient.post('/auth/kyc/bvn', { bvn });
   },
 
-  async submitKyc(data: { idType: string; idNumber: string; documentUrl?: string }) {
+  async uploadKycDocument(data: { fileName: string; mimeType: string; content: string }) {
+    return httpClient.post('/auth/kyc/upload', data);
+  },
+  async submitKyc(data: { idType: string; idNumber: string; documentPath: string }) {
     return httpClient.post('/auth/kyc/submit', data);
   },
 

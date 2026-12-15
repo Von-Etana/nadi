@@ -69,7 +69,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
   const [bvnLoading, setBvnLoading] = useState(false);
   const [kycIdType, setKycIdType] = useState('nin');
   const [kycIdNumber, setKycIdNumber] = useState('');
-  const [kycDocUrl, setKycDocUrl] = useState('');
+  const [kycFile, setKycFile] = useState<File | null>(null);
   const [kycLoading, setKycLoading] = useState(false);
   const [emailVerifyLoading, setEmailVerifyLoading] = useState(false);
 
@@ -850,16 +850,28 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                 }
                 try {
                   setKycLoading(true);
+                  if (!kycFile) { toast.error('Select a PDF or image of your ID'); return; }
+                  if (kycFile.size > 5 * 1024 * 1024) { toast.error('Document must be under 5 MB'); return; }
+                  const content = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+                    reader.onerror = reject;
+                    reader.readAsDataURL(kycFile);
+                  });
+                  const upload = await authApi.uploadKycDocument({ fileName: kycFile.name, mimeType: kycFile.type, content });
+                  if (!upload.data?.success || !upload.data.documentPath) {
+                    toast.error(upload.error || 'Document upload failed'); return;
+                  }
                   const res = await authApi.submitKyc({
                     idType: kycIdType,
                     idNumber: kycIdNumber.trim(),
-                    documentUrl: kycDocUrl.trim() || undefined
+                    documentPath: upload.data.documentPath
                   });
                   if (res.data?.success) {
                     toast.success(res.data.message || 'KYC submitted for review');
                     updateUser({ kycStatus: res.data.kycStatus });
                     setKycIdNumber('');
-                    setKycDocUrl('');
+                    setKycFile(null);
                   } else {
                     toast.error(res.error || 'Failed to submit KYC');
                   }
@@ -892,15 +904,14 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                 />
               </div>
               <Input
-                type="url"
-                placeholder="Document photo URL (optional)"
-                value={kycDocUrl}
-                onChange={(e) => setKycDocUrl(e.target.value)}
+                type="file"
+                accept="application/pdf,image/jpeg,image/png,image/webp"
+                onChange={(e) => setKycFile(e.target.files?.[0] || null)}
                 className="h-10 rounded-xl border-[#e2e2e2] text-xs"
               />
               <Button
                 type="submit"
-                disabled={kycLoading || !kycIdNumber.trim()}
+                disabled={kycLoading || !kycIdNumber.trim() || !kycFile}
                 variant="outline"
                 className="w-full h-10 rounded-xl border-[#ea580c] text-[#ea580c] hover:bg-orange-50 text-xs font-semibold"
               >

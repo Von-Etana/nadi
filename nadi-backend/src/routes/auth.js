@@ -1112,13 +1112,42 @@ router.post('/kyc/bvn', auth, [
   }
 });
 
+// Files remain in a private bucket; only this authenticated endpoint accepts uploads.
+router.post('/kyc/upload', auth, async (req, res) => {
+  try {
+  const { fileName, mimeType, content } = req.body;
+  const extensions = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+  if (!extensions[mimeType] || typeof content !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) {
+    return res.status(400).json({ success: false, message: 'Upload a PDF, JPEG, PNG, or WebP file.' });
+  }
+  const bytes = Buffer.from(content, 'base64');
+  const validSignature = mimeType === 'application/pdf' ? bytes.subarray(0, 5).toString() === '%PDF-'
+    : mimeType === 'image/png' ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+      : mimeType === 'image/jpeg' ? bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
+        : bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP';
+  if (!validSignature || bytes.length === 0 || bytes.length > 5 * 1024 * 1024) {
+    return res.status(400).json({ success: false, message: 'Invalid document or file exceeds 5 MB.' });
+  }
+  const path = `${req.user.id}/${crypto.randomUUID()}.${extensions[mimeType]}`;
+  const { error } = await supabase.storage.from('kyc-documents').upload(path, bytes, { contentType: mimeType, upsert: false });
+  if (error) {
+    logger.error('KYC upload failed:', error);
+    return res.status(503).json({ success: false, message: 'Document upload is unavailable. Please try again.' });
+  }
+  return res.json({ success: true, documentPath: path, fileName: String(fileName || 'document').slice(0, 120) });
+  } catch (error) {
+    logger.error('KYC upload error:', error);
+    return res.status(503).json({ success: false, message: 'Document upload is unavailable. Please try again.' });
+  }
+});
+
 // @route   POST /api/v1/auth/kyc/submit
 // @desc    Submit KYC identity document details for review
 // @access  Private
 router.post('/kyc/submit', auth, [
   body('idType').trim().notEmpty().withMessage('ID type is required'),
   body('idNumber').trim().isLength({ min: 4, max: 64 }).withMessage('Valid ID number is required'),
-  body('documentUrl').optional().trim()
+  body('documentPath').isString().notEmpty().withMessage('Upload an ID document first')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -1126,16 +1155,17 @@ router.post('/kyc/submit', auth, [
       return res.status(400).json({ success: false, message: errors.array()[0].msg, errors: errors.array() });
     }
 
-    const { idType, idNumber, documentUrl } = req.body;
+    const { idType, idNumber, documentPath } = req.body;
     if (!['nin', 'passport', 'drivers_license', 'voters_card'].includes(idType)) {
       return res.status(400).json({ success: false, message: 'Invalid ID type' });
     }
-    if (documentUrl) {
-      try {
-        new URL(documentUrl);
-      } catch {
-        return res.status(400).json({ success: false, message: 'Document URL must be a valid URL' });
-      }
+    if (!new RegExp(`^${req.user.id}/[0-9a-f-]{36}\\.(pdf|jpg|png|webp)$`, 'i').test(documentPath)) {
+      return res.status(400).json({ success: false, message: 'Invalid document path' });
+    }
+    const { data: files, error: fileError } = await supabase.storage.from('kyc-documents')
+      .list(req.user.id, { search: documentPath.split('/')[1], limit: 1 });
+    if (fileError || !files?.some(file => file.name === documentPath.split('/')[1])) {
+      return res.status(400).json({ success: false, message: 'Uploaded document not found' });
     }
     const existingDocs = Array.isArray(req.user.kyc_documents) ? req.user.kyc_documents : [];
     const nextDocs = [
@@ -1144,7 +1174,7 @@ router.post('/kyc/submit', auth, [
         id: `kyc-${Date.now()}`,
         idType,
         idNumber: idNumber.trim(),
-        documentUrl: documentUrl || null,
+        documentPath,
         status: 'in_review',
         submittedAt: new Date().toISOString()
       }

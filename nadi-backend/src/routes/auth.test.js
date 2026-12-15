@@ -42,6 +42,7 @@ jest.mock('express-validator', () => {
   const validator = jest.fn();
   validator.notEmpty = jest.fn().mockReturnValue(validator);
   validator.isLength = jest.fn().mockReturnValue(validator);
+  validator.isString = jest.fn().mockReturnValue(validator);
   validator.matches = jest.fn().mockReturnValue(validator);
   validator.isEmail = jest.fn().mockReturnValue(validator);
   validator.normalizeEmail = jest.fn().mockReturnValue(validator);
@@ -61,6 +62,7 @@ jest.mock('express-validator', () => {
 const mockSupabase = {
   from: jest.fn(),
   rpc: jest.fn(),
+  storage: { from: jest.fn() },
   auth: {
     admin: {
       createUser: jest.fn()
@@ -107,6 +109,26 @@ describe('Auth Router Test Suite', () => {
     jest.clearAllMocks();
     mockAnonAuth.updateUser.mockResolvedValue({ data: {}, error: null });
     mockAnonAuth.signOut.mockResolvedValue({ error: null });
+  });
+
+  describe('POST /kyc/upload', () => {
+    it('stores a valid PDF in the private user folder', async () => {
+      const upload = jest.fn().mockResolvedValue({ error: null });
+      mockSupabase.storage.from.mockReturnValue({ upload });
+      setupMockReqRes({ fileName: 'id.pdf', mimeType: 'application/pdf', content: Buffer.from('%PDF-1.7 test').toString('base64') });
+      req.user = { id: 'user-1' };
+      await getRouteHandler('/kyc/upload')(req, res);
+      expect(upload).toHaveBeenCalledWith(expect.stringMatching(/^user-1\/[0-9a-f-]+\.pdf$/), expect.any(Buffer), expect.objectContaining({ contentType: 'application/pdf', upsert: false }));
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    });
+
+    it('rejects a disguised file before storage', async () => {
+      setupMockReqRes({ fileName: 'id.pdf', mimeType: 'application/pdf', content: Buffer.from('not a pdf').toString('base64') });
+      req.user = { id: 'user-1' };
+      await getRouteHandler('/kyc/upload')(req, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mockSupabase.storage.from).not.toHaveBeenCalled();
+    });
   });
 
   describe('POST /register', () => {

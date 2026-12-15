@@ -271,9 +271,9 @@ router.post('/fund', auth, [
 // @desc    Transfer money to another user (Atomic procedure call)
 // @access  Private
 router.post('/transfer', auth, [
-  body('recipient').notEmpty().withMessage('Recipient is required'),
+  body('recipient').isString().trim().notEmpty().withMessage('Recipient is required'),
   body('amount').isFloat({ min: 100 }).withMessage('Minimum transfer is ₦100'),
-  body('transactionPin').notEmpty().withMessage('Transaction PIN is required'),
+  body('transactionPin').matches(/^\d{4}$/).withMessage('Enter a valid 4-digit PIN'),
   body('narration').optional().trim()
 ], async (req, res) => {
   try {
@@ -438,10 +438,10 @@ router.post('/transfer', auth, [
 // @access  Private
 router.post('/withdraw', auth, [
   body('amount').isFloat({ min: 500 }).withMessage('Minimum withdrawal is ₦500'),
-  body('bankCode').notEmpty(),
-  body('accountNumber').isLength({ min: 10, max: 10 }),
-  body('accountName').notEmpty(),
-  body('transactionPin').notEmpty().withMessage('Transaction PIN is required')
+  body('bankCode').isString().trim().notEmpty(),
+  body('accountNumber').matches(/^\d{10}$/),
+  body('accountName').isString().trim().notEmpty(),
+  body('transactionPin').matches(/^\d{4}$/).withMessage('Enter a valid 4-digit PIN')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -453,6 +453,9 @@ router.post('/withdraw', auth, [
     }
 
     const { amount, bankCode, accountNumber, accountName, transactionPin } = req.body;
+    if (!FLUTTERWAVE_SECRET) {
+      return res.status(503).json({ success: false, message: 'Bank withdrawals are temporarily unavailable.' });
+    }
 
     // Verify PIN
     const { data: userProfile, error: profileErr } = await supabase
@@ -520,7 +523,7 @@ router.post('/withdraw', auth, [
         }
       );
 
-      if (transferResponse.data.status === 'success') {
+      if (transferResponse.data?.status === 'success' && transferResponse.data?.data?.id) {
         // Update transaction provider details
         await supabase
           .from('transactions')
@@ -557,13 +560,18 @@ router.post('/withdraw', auth, [
       if (hasResponse && flwStatus >= 400 && flwStatus < 500) {
         logger.info(`Refunding withdrawal ${txId} due to explicit Flutterwave rejection (${flwStatus})`);
         
-        await supabase.rpc('refund_wallet_withdrawal', {
+        const refundResponse = await supabase.rpc('refund_wallet_withdrawal', {
           p_tx_id: txId,
           p_user_id: req.user.id,
           p_amount: amount,
           p_reason: errorMessage
         });
 
+        const { data: refundResult, error: refundError } = refundResponse || {};
+        if (refundError || refundResult?.success !== true) {
+          logger.error('Withdrawal refund failed:', refundError || refundResult);
+          return res.status(503).json({ success: false, message: 'Withdrawal rejected; refund is being reconciled. Contact support with the withdrawal reference.', reference });
+        }
         return res.status(400).json({
           success: false,
           message: `Withdrawal failed: ${errorMessage}. Balance refunded.`
