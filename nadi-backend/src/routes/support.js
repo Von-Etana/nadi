@@ -241,6 +241,13 @@ router.get('/faqs/search', async (req, res) => {
       { id: 3, category: 'security', question: 'How do I enable 2FA?', answer: 'Open Settings, use Security, then follow the 2FA setup flow.' }
     ].filter((faq) => `${faq.category} ${faq.question} ${faq.answer}`.toLowerCase().includes(needle));
 
+    res.json({ success: true, faqs });
+  } catch (error) {
+    logger.error('Search FAQs error:', error);
+    res.status(500).json({ success: false, message: 'Failed to search FAQs' });
+  }
+});
+
 // @route   GET /api/v1/support/chat/session
 // @desc    Get or initialize live chat session for user
 // @access  Private
