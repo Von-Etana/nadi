@@ -233,7 +233,9 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol);
     } catch (quidaxErr) {
       logger.warn(`Quidax address generation unavailable for ${symbol}:`, quidaxErr.message);
-      return res.status(503).json({ success: false, message: 'Deposit address is temporarily unavailable. Please try again later.' });
+      return res.status(503).json({ success: false, message: quidaxErr.message === 'QUIDAX_API_KEY is not configured'
+        ? 'Crypto deposits are unavailable because the provider is not configured.'
+        : 'Deposit address is temporarily unavailable. Please try again later.' });
     }
 
     // Cache valid address to DB preferences

@@ -33,6 +33,7 @@ export const UtilitiesTab = () => {
   // Providers & Plans
   const [providers, setProviders] = useState<any[]>([]);
   const [providersLoading, setProvidersLoading] = useState(false);
+  const [providersError, setProvidersError] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>('');
   
   const [dataPlans, setDataPlans] = useState<any[]>([]);
@@ -87,6 +88,8 @@ export const UtilitiesTab = () => {
     const fetchProviders = async () => {
       try {
         setProvidersLoading(true);
+        setProvidersError(null);
+        setProviders([]);
         setSelectedProvider('');
         setDataPlans([]);
         setSelectedPlan('');
@@ -100,11 +103,15 @@ export const UtilitiesTab = () => {
         setTokenGenerated(null);
 
         const res = await utilitiesApi.getProviders(selectedCategory);
-        if (res.data && res.data.success) {
+        if (res.error) {
+          setProvidersError(res.error);
+        } else if (res.data && res.data.success) {
           setProviders(res.data.providers || []);
+        } else {
+          setProvidersError('Unable to load payment operators. Please try again.');
         }
       } catch (err) {
-        console.error(err);
+        setProvidersError(err instanceof Error ? err.message : 'Unable to load payment operators. Please try again.');
       } finally {
         setProvidersLoading(false);
       }
@@ -119,7 +126,9 @@ export const UtilitiesTab = () => {
         try {
           setPlansLoading(true);
           const res = await utilitiesApi.getDataPlans(selectedProvider);
-          if (res.data && res.data.success) {
+          if (res.error) {
+            setPayError(res.error);
+          } else if (res.data && res.data.success) {
             setDataPlans(res.data.plans || []);
           }
         } catch (err) {
@@ -334,6 +343,8 @@ export const UtilitiesTab = () => {
             </div>
           ) : (
             <form onSubmit={handlePayBill} className="space-y-4">
+              {providersError && <p role="alert" className="text-sm text-red-700">{providersError}</p>}
+              {!providersError && providers.length === 0 && <p role="status" className="text-sm text-[#666]">No operators are available for this category right now.</p>}
               <div className="grid md:grid-cols-2 gap-4">
                 {/* Provider Selector */}
                 <div className="space-y-1">

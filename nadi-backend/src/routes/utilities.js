@@ -42,7 +42,7 @@ router.get('/providers', auth, async (req, res) => {
   try {
     const { category } = req.query;
 
-    if (!category) {
+    if (!category || !['airtime', 'data', 'electricity', 'water', 'cable', 'internet'].includes(category)) {
       return res.status(400).json({
         success: false,
         message: 'Category is required'
@@ -51,7 +51,7 @@ router.get('/providers', auth, async (req, res) => {
 
     if (category === 'airtime' || category === 'data') {
       const operators = await reloadly.getOperators('NG');
-      const providersList = operators.map(op => ({
+      const providersList = operators.filter(op => category === 'data' ? (op.data === true || op.bundle === true || op.isData === true) : (op.airtime === true || (op.data !== true && op.bundle !== true && op.isData !== true))).map(op => ({
         id: op.operatorId.toString(),
         name: op.name,
         code: op.operatorId.toString()
@@ -68,19 +68,19 @@ router.get('/providers', auth, async (req, res) => {
     let filteredBillers = [];
 
     if (category === 'electricity') {
-      filteredBillers = billers.filter(b => b.type === 'ELECTRICITY');
+      filteredBillers = billers.filter(b => b.type === 'ELECTRICITY_BILL_PAYMENT');
     } else if (category === 'water') {
-      filteredBillers = billers.filter(b => b.type === 'WATER' || b.type === 'UTILITY');
+      filteredBillers = billers.filter(b => b.type === 'WATER_BILL_PAYMENT');
     } else if (category === 'cable') {
-      filteredBillers = billers.filter(b => b.type === 'CABLE_TV');
+      filteredBillers = billers.filter(b => b.type === 'TV_BILL_PAYMENT');
     } else if (category === 'internet') {
-      filteredBillers = billers.filter(b => b.type === 'INTERNET');
+      filteredBillers = billers.filter(b => b.type === 'INTERNET_BILL_PAYMENT');
     }
 
     const providersList = filteredBillers.map(b => ({
-      id: b.billerId.toString(),
+      id: String(b.billerId || b.id),
       name: b.name,
-      code: b.billerId.toString()
+      code: String(b.billerId || b.id)
     }));
 
     res.json({
@@ -89,9 +89,9 @@ router.get('/providers', auth, async (req, res) => {
     });
   } catch (error) {
     logger.error('Get providers error:', error);
-    res.status(500).json({
+    res.status(503).json({
       success: false,
-      message: 'Failed to get providers'
+      message: 'Payment operators are temporarily unavailable. Check provider configuration or try again later.'
     });
   }
 });

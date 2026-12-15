@@ -92,7 +92,7 @@ async function getGiftCardProducts(countryCode = 'NG') {
     return response.data.content || response.data;
   } catch (error) {
     logger.error('Reloadly Gift Card Products Error:', error.response?.data || error.message);
-    throw new Error(error.response?.data?.message || 'Failed to retrieve gift card products');
+    throw new Error(error.message === 'Reloadly credentials are not configured' ? error.message : 'Failed to retrieve gift card products');
   }
 }
 
@@ -167,7 +167,7 @@ async function getOperators(countryCode = 'NG') {
         'Accept': 'application/com.reloadly.topups-v1+json'
       }
     });
-    return response.data;
+    return Array.isArray(response.data) ? response.data : response.data?.content || [];
   } catch (error) {
     logger.error('Reloadly Get Operators Error:', error.response?.data || error.message);
     throw new Error('Failed to retrieve mobile operators');
@@ -184,7 +184,7 @@ async function getBillers(countryCode = 'NG') {
         'Accept': 'application/com.reloadly.utilities-v1+json'
       }
     });
-    return response.data.content || response.data;
+    return Array.isArray(response.data) ? response.data : response.data?.content || [];
   } catch (error) {
     logger.error('Reloadly Get Billers Error:', error.response?.data || error.message);
     throw new Error('Failed to retrieve utility billers');

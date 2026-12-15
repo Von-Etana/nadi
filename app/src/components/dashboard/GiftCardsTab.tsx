@@ -31,6 +31,7 @@ export const GiftCardsTab = () => {
   const [rates, setRates] = useState<any>({});
   const [liveRates, setLiveRates] = useState<any>({});
   const [liveRatesProvider, setLiveRatesProvider] = useState('unavailable');
+  const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,6 +80,9 @@ export const GiftCardsTab = () => {
           giftCardsApi.getRates()
         ]);
 
+        if (availRes.error) setError(availRes.error);
+        if (ratesRes.error) setCatalogMessage(ratesRes.error);
+
         if (availRes.data && availRes.data.success) {
           setAvailableCards(availRes.data.cards || []);
           if (availRes.data.cards && availRes.data.cards.length > 0) {
@@ -92,6 +96,7 @@ export const GiftCardsTab = () => {
           setRates(ratesRes.data.rates || {});
           setLiveRates(ratesRes.data.liveRates || {});
           setLiveRatesProvider(ratesRes.data.provider || 'unavailable');
+          setCatalogMessage(ratesRes.data.catalogMessage || null);
         }
       } catch (err: any) {
         console.error('Error fetching gift cards:', err);
@@ -416,7 +421,7 @@ export const GiftCardsTab = () => {
                 <p>
                   {liveRatesProvider === 'reloadly'
                     ? 'Catalog available. Final price includes conversion and fees.'
-                    : 'Catalog temporarily unavailable. Please try again later.'}
+                    : catalogMessage || 'Catalog temporarily unavailable. Please try again later.'}
                 </p>
               </div>
 

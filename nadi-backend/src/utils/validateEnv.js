@@ -17,12 +17,11 @@ const requiredVars = {
     { key: 'TERMII_API_KEY', description: 'Termii SMS API key for OTPs' },
     { key: 'WHAT3WORDS_API_KEY', description: 'what3words API key for address resolution' },
     { key: 'RELOADLY_API_KEY', description: 'Reloadly client secret (API Key) for bill payments' },
+    { key: 'RELOADLY_CLIENT_ID', description: 'Reloadly client ID for bill payments and gift cards' },
     { key: 'QUIDAX_API_KEY', description: 'Quidax API key for crypto features' }
   ],
   // Optional — nice to have
-  optional: [
-    { key: 'RELOADLY_CLIENT_ID', description: 'Reloadly client ID for OAuth2 token generation' }
-  ]
+  optional: []
 };
 
 function validateEnv() {

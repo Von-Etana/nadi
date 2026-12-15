@@ -142,6 +142,16 @@ class QuidaxService {
     const coin = currency.toLowerCase();
 
     try {
+      const defaultRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/address`);
+      const defaultAddress = this.extractAddress(this.normalizeApiData(defaultRes));
+      if (defaultAddress) {
+        return { address: defaultAddress, network: coin, status: 'active', message: 'Wallet address ready' };
+      }
+    } catch (err) {
+      logger.warn(`Default deposit address unavailable for ${coin}: ${err.message}`);
+    }
+
+    try {
       const walletRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}`);
       const wallet = this.normalizeApiData(walletRes);
       const walletAddress = this.extractAddress(wallet);

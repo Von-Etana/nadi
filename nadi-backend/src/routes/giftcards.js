@@ -124,6 +124,7 @@ router.get('/rates', auth, async (req, res) => {
     const settings = await getGiftcardSettings();
     let liveRates = {};
     let provider = 'unavailable';
+    let catalogMessage = null;
 
     try {
       const products = await reloadly.getGiftCardProducts(process.env.GIFTCARD_COUNTRY_CODE || 'NG');
@@ -132,6 +133,9 @@ router.get('/rates', auth, async (req, res) => {
       provider = 'reloadly';
     } catch (providerError) {
       logger.warn('Gift card live product rates unavailable:', providerError.message);
+      catalogMessage = providerError.message === 'Reloadly credentials are not configured'
+        ? 'Gift card purchases are unavailable because Reloadly credentials are not configured.'
+        : 'Live gift card catalog is unavailable. Please try again later.';
     }
 
     res.json({
@@ -139,6 +143,7 @@ router.get('/rates', auth, async (req, res) => {
       rates: settings.rates || {},
       liveRates,
       provider,
+      catalogMessage,
       source: {
         sellRates: 'admin_settings',
         buyCatalog: provider
