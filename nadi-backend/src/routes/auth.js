@@ -14,6 +14,7 @@ const { sendEmail } = require('../services/email');
 const { sendSMS } = require('../services/sms');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
 
 // Anon-key client: MUST be used for all user-facing auth operations
 // (signInWithPassword, updateUser, etc.) so Supabase enforces credential
@@ -251,31 +252,8 @@ router.post('/login', [
       });
     }
 
-    if (user.is_active === false) {
-      await Promise.resolve(anonSupabase.auth.signOut()).catch(() => undefined);
-      return res.status(403).json({
-        success: false,
-        message: 'Account has been deactivated'
-      });
-    }
-
-    const platformSettings = await getPlatformSettings();
-    if (platformSettings.maintenanceMode === true && !['admin', 'super_admin'].includes(user.role)) {
-      return res.status(503).json({
-        success: false,
-        message: 'Platform is currently undergoing scheduled maintenance. Please try again shortly.'
-      });
-    }
-
-    // Check lock status
-    if (user.lock_until && new Date(user.lock_until) > new Date()) {
-      return res.status(423).json({
-        success: false,
-        message: 'Account is temporarily locked. Please try again later.'
-      });
-    }
-
-    // Authenticate with Supabase Auth via anon client (NOT service-role — must validate credentials)
+    // Authenticate with Supabase Auth via anon client first so unauthenticated callers
+    // cannot enumerate deactivated, locked, or admin-only maintenance accounts.
     const { data: authData, error: authError } = await anonSupabase.auth.signInWithPassword({
       email,
       password
@@ -293,6 +271,32 @@ router.post('/login', [
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password'
+      });
+    }
+
+    if (user.is_active === false) {
+      await Promise.resolve(anonSupabase.auth.signOut()).catch(() => undefined);
+      return res.status(403).json({
+        success: false,
+        message: 'Account has been deactivated'
+      });
+    }
+
+    const platformSettings = await getPlatformSettings();
+    if (platformSettings.maintenanceMode === true && !['admin', 'super_admin'].includes(user.role)) {
+      await Promise.resolve(anonSupabase.auth.signOut()).catch(() => undefined);
+      return res.status(503).json({
+        success: false,
+        message: 'Platform is currently undergoing scheduled maintenance. Please try again shortly.'
+      });
+    }
+
+    // Check lock status
+    if (user.lock_until && new Date(user.lock_until) > new Date()) {
+      await Promise.resolve(anonSupabase.auth.signOut()).catch(() => undefined);
+      return res.status(423).json({
+        success: false,
+        message: 'Account is temporarily locked. Please try again later.'
       });
     }
 
@@ -339,9 +343,17 @@ router.post('/login', [
 
       if (!verified && !usedBackupCode) {
         await anonSupabase.auth.signOut();
+        const attempts = (user.login_attempts || 0) + 1;
+        const updates = { login_attempts: attempts };
+        if (attempts >= 5) {
+          updates.lock_until = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+        }
+        await supabase.from('users').update(updates).eq('id', user.id);
         return res.status(401).json({
           success: false,
-          message: 'Invalid 2FA code'
+          message: attempts >= 5
+            ? 'Account temporarily locked due to too many failed 2FA attempts.'
+            : 'Invalid 2FA code'
         });
       }
     }
@@ -619,9 +631,12 @@ router.post('/transaction-pin', auth, [
         return res.status(400).json({ success: false, message: 'Current PIN is required to change your transaction PIN' });
       }
 
-      const isCurrentPinValid = await bcrypt.compare(currentPin, profile.transaction_pin);
-      if (!isCurrentPinValid) {
-        return res.status(401).json({ success: false, message: 'Current transaction PIN is incorrect' });
+      const pinCheck = await verifyUserTransactionPin(req.user.id, currentPin);
+      if (!pinCheck.ok) {
+        return res.status(pinCheck.status).json({
+          success: false,
+          message: pinCheck.status === 401 ? 'Current transaction PIN is incorrect' : pinCheck.message
+        });
       }
     }
 
@@ -677,25 +692,12 @@ router.post('/transaction-pin/verify', auth, [
     }
 
     const { pin } = req.body;
-    const { data: profile } = await supabase
-      .from('users')
-      .select('transaction_pin')
-      .eq('id', req.user.id)
-      .maybeSingle();
-
-    if (!profile || !profile.transaction_pin) {
-      return res.status(400).json({
+    const pinCheck = await verifyUserTransactionPin(req.user.id, pin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
         success: false,
-        requiresPinSetup: true,
-        message: 'You must set up a transaction PIN first'
-      });
-    }
-
-    const isValid = await bcrypt.compare(pin, profile.transaction_pin);
-    if (!isValid) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid transaction PIN'
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
       });
     }
 
@@ -830,6 +832,14 @@ router.post('/2fa/verify', auth, async (req, res) => {
   try {
     const { code } = req.body;
     const twoFactor = req.user.two_factor_auth || {};
+    const prefs = req.user.preferences && typeof req.user.preferences === 'object' ? req.user.preferences : {};
+
+    if (prefs.mfaLockUntil && new Date(prefs.mfaLockUntil) > new Date()) {
+      return res.status(423).json({
+        success: false,
+        message: 'Too many failed 2FA attempts. Please try again later.'
+      });
+    }
 
     if (!twoFactor.secret) {
       return res.status(400).json({
@@ -846,9 +856,17 @@ router.post('/2fa/verify', auth, async (req, res) => {
     });
 
     if (!verified) {
-      return res.status(400).json({
+      const attempts = Number(prefs.mfaAttempts || 0) + 1;
+      await supabase.from('users').update({
+        preferences: {
+          ...prefs,
+          mfaAttempts: attempts >= 5 ? 0 : attempts,
+          mfaLockUntil: attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null
+        }
+      }).eq('id', req.user.id);
+      return res.status(attempts >= 5 ? 423 : 400).json({
         success: false,
-        message: 'Invalid verification code'
+        message: attempts >= 5 ? 'Too many failed 2FA attempts. Locked for 15 minutes.' : 'Invalid verification code'
       });
     }
 
@@ -889,6 +907,14 @@ router.post('/2fa/disable', auth, async (req, res) => {
   try {
     const { code } = req.body;
     const twoFactor = req.user.two_factor_auth || {};
+    const prefs = req.user.preferences && typeof req.user.preferences === 'object' ? req.user.preferences : {};
+
+    if (prefs.mfaLockUntil && new Date(prefs.mfaLockUntil) > new Date()) {
+      return res.status(423).json({
+        success: false,
+        message: 'Too many failed 2FA attempts. Please try again later.'
+      });
+    }
     
     if (!twoFactor.enabled) {
       return res.status(400).json({
@@ -905,9 +931,17 @@ router.post('/2fa/disable', auth, async (req, res) => {
     });
 
     if (!verified) {
-      return res.status(400).json({
+      const attempts = Number(prefs.mfaAttempts || 0) + 1;
+      await supabase.from('users').update({
+        preferences: {
+          ...prefs,
+          mfaAttempts: attempts >= 5 ? 0 : attempts,
+          mfaLockUntil: attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null
+        }
+      }).eq('id', req.user.id);
+      return res.status(attempts >= 5 ? 423 : 400).json({
         success: false,
-        message: 'Invalid verification code'
+        message: attempts >= 5 ? 'Too many failed 2FA attempts. Locked for 15 minutes.' : 'Invalid verification code'
       });
     }
 
@@ -1028,6 +1062,7 @@ router.post('/reset-password', [
     if (updateError) throw updateError;
 
     await Promise.resolve(recoveryClient.auth.signOut()).catch(() => undefined);
+    await Promise.resolve(supabase.auth.admin?.signOut?.(authUserData.user.id, 'global')).catch(() => undefined);
 
     res.json({
       success: true,
@@ -1065,6 +1100,18 @@ router.post('/kyc/bvn', auth, [
           timeout: 15000
         });
         if (flwRes.data?.status === 'success' && flwRes.data?.data) {
+          const bvnData = flwRes.data.data;
+          const normalizeName = (val) => String(val || '').trim().toLowerCase();
+          const bvnFirst = normalizeName(bvnData.first_name);
+          const bvnLast = normalizeName(bvnData.last_name);
+          const userFirst = normalizeName(req.user.first_name);
+          const userLast = normalizeName(req.user.last_name);
+          if (!bvnFirst || !bvnLast || bvnFirst !== userFirst || bvnLast !== userLast) {
+            return res.status(400).json({
+              success: false,
+              message: 'BVN identity does not match your registered profile name.'
+            });
+          }
           bvnVerified = true;
           kycStatus = 'verified';
         } else {
@@ -1212,7 +1259,11 @@ router.post('/kyc/submit', auth, [
   }
 });
 
-const EMAIL_VERIFY_SECRET = () => process.env.EMAIL_VERIFICATION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'nadi-email-verify-fallback';
+const EMAIL_VERIFY_SECRET = () => {
+  const secret = process.env.EMAIL_VERIFICATION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) throw new Error('EMAIL_VERIFICATION_SECRET is not configured');
+  return secret;
+};
 
 function signEmailVerifyToken(userId, email, expiresAt) {
   return crypto

@@ -20,8 +20,18 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { logisticsApi, cryptoApi } from '@/services/api';
+import { usePinConfirmation } from '@/hooks/usePinConfirmation';
+import { TransactionPinModal } from '@/components/TransactionPinModal';
 
 export const DeliveryTab = () => {
+  const {
+    pinModalOpen,
+    pinModalTitle,
+    pinModalDescription,
+    requestPin,
+    handlePinSuccess,
+    closePinModal
+  } = usePinConfirmation();
   const [activeSubTab, setActiveSubTab] = useState<'track' | 'ship' | 'history'>('track');
   const [trackingNumber, setTrackingNumber] = useState('');
   const [trackedPackage, setTrackedPackage] = useState<any>(null);
@@ -150,14 +160,7 @@ export const DeliveryTab = () => {
     }
   }, [pickupAddress, deliveryAddress, weight, serviceType, deliveryCategory, deliveryMode]);
 
-  // Create Shipment
-  const handleCreateShipment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pickupAddress || !deliveryAddress || !recipientName || !recipientPhone || !itemDescription) {
-      setShipError('Please fill in all details');
-      return;
-    }
-
+  const executeCreateShipment = async (transactionPin: string) => {
     try {
       setShipLoading(true);
       setShipError(null);
@@ -176,7 +179,8 @@ export const DeliveryTab = () => {
         cryptoCoin,
         deliveryCategory,
         deliveryMode,
-        scheduledDate: isScheduled ? scheduledDate : null
+        scheduledDate: isScheduled ? scheduledDate : null,
+        transactionPin
       };
 
       const response = await logisticsApi.createShipment(fullPayload);
@@ -206,6 +210,19 @@ export const DeliveryTab = () => {
     } finally {
       setShipLoading(false);
     }
+  };
+
+  // Create Shipment
+  const handleCreateShipment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pickupAddress || !deliveryAddress || !recipientName || !recipientPhone || !itemDescription) {
+      setShipError('Please fill in all details');
+      return;
+    }
+    await requestPin(executeCreateShipment, {
+      title: 'Confirm Shipment Payment',
+      description: 'Enter your 4-digit PIN to authorize this delivery payment'
+    });
   };
 
   // Cancel Shipment
@@ -842,6 +859,13 @@ export const DeliveryTab = () => {
           )}
         </div>
       )}
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={closePinModal}
+        onSuccess={handlePinSuccess}
+        title={pinModalTitle}
+        description={pinModalDescription}
+      />
     </div>
   );
 };

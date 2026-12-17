@@ -175,7 +175,11 @@ describe('Notification, Crypto, Auth KYC/Email, and Admin Enhancements', () => {
       if (table === 'users') {
         return {
           select: () => ({
-            eq: async () => ({ data: [{ id: 'u1' }, { id: 'u2' }], error: null })
+            eq: () => {
+              const p = Promise.resolve({ data: [{ id: 'u1' }, { id: 'u2' }], error: null });
+              p.maybeSingle = async () => ({ data: { id: 'u1', role: 'user' }, error: null });
+              return p;
+            }
           }),
           update: () => ({
             eq: () => ({
@@ -238,6 +242,7 @@ describe('Notification, Crypto, Auth KYC/Email, and Admin Enhancements', () => {
   });
 
   test('auth KYC BVN & email verification round-trip succeeds', async () => {
+    process.env.EMAIL_VERIFICATION_SECRET = 'test-email-secret-key';
     mockFrom.mockImplementation((table) => {
       if (table === 'users') {
         return {

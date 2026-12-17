@@ -39,10 +39,10 @@ const Hero = () => {
   }, []);
 
   const stats = [
-    { icon: Users, value: '500K+', label: 'Active Users' },
-    { icon: Globe, value: '36', label: 'States in Nigeria' },
-    { icon: Shield, value: '99.9%', label: 'Uptime' },
-    { icon: Zap, value: '24/7', label: 'Support' },
+    { icon: Users, value: 'One', label: 'Digital Account' },
+    { icon: Globe, value: 'NGN', label: 'Wallet' },
+    { icon: Shield, value: 'PIN', label: 'Transfer Protection' },
+    { icon: Zap, value: 'Live', label: 'Order Status' },
   ];
 
   return (
@@ -161,8 +161,8 @@ const Hero = () => {
                     <Shield className="w-6 h-6 text-green-600" />
                   </div>
                   <div>
-                    <p className="text-sm font-semibold text-[#1a1a1a]">CBN Licensed</p>
-                    <p className="text-xs text-[#999]">Secure & Regulated</p>
+                    <p className="text-sm font-semibold text-[#1a1a1a]">Protected Account</p>
+                    <p className="text-xs text-[#999]">PIN and 2FA options</p>
                   </div>
                 </div>
               </div>

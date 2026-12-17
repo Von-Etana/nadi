@@ -169,7 +169,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
     closePinModal
   } = usePinConfirmation();
 
-  const executeTrade = async () => {
+  const executeTrade = async (transactionPin: string) => {
     try {
       setActionLoading(true);
       setError(null);
@@ -180,25 +180,29 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
         response = await cryptoApi.buy({
           crypto: selectedCoin,
           amount: parseFloat(tradeAmount),
-          paymentMethod: 'wallet'
+          paymentMethod: 'wallet',
+          transactionPin
         });
       } else if (activeAction === 'sell') {
         response = await cryptoApi.sell({
           crypto: selectedCoin,
           amount: parseFloat(tradeAmount),
-          destination: 'wallet'
+          destination: 'wallet',
+          transactionPin
         });
       } else if (activeAction === 'swap') {
         response = await cryptoApi.swap({
           fromCrypto: selectedCoin,
           toCrypto: swapToCoin,
-          amount: parseFloat(tradeAmount)
+          amount: parseFloat(tradeAmount),
+          transactionPin
         });
       } else {
         response = await cryptoApi.withdraw({
           crypto: selectedCoin,
           amount: parseFloat(tradeAmount),
-          address: withdrawAddress.trim()
+          address: withdrawAddress.trim(),
+          transactionPin
         });
       }
 

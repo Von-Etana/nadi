@@ -8,6 +8,8 @@ const what3words = require('../services/what3words');
 const { createNotification } = require('../services/notification');
 const quidaxService = require('../services/quidax');
 const logger = require('../utils/logger');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
+const { validateSafeAssetRef } = require('../utils/uploadGuard');
 
 const DISPATCHABLE_STATUSES = ['accepted', 'picked_up', 'in_transit', 'delivered', 'cancelled'];
 const TERMINAL_STATUSES = ['cancelled', 'delivered'];
@@ -134,8 +136,18 @@ router.post('/shipments', auth, [
       cryptoCoin = 'usdt',
       deliveryCategory = 'parcel',
       deliveryMode = 'door_to_door',
-      scheduledDate = null
+      scheduledDate = null,
+      transactionPin
     } = req.body;
+
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
 
     const normalizedPickupAddress = sanitizeText(pickupAddress);
     const normalizedDeliveryAddress = sanitizeText(deliveryAddress);
@@ -186,9 +198,15 @@ router.post('/shipments', auth, [
     const selectedCoin = cryptoCoin.toLowerCase();
 
     if (paymentMethod === 'crypto') {
-      // Fetch current price to calculate crypto quantity
-      const rates = await quidaxService.getLiveRates().catch(() => ({ btc: 98500000, eth: 5200000, usdt: 1550 }));
-      const price = rates[selectedCoin];
+      // Fetch current live price (fail closed if provider unavailable)
+      let rates;
+      try {
+        rates = await quidaxService.getLiveRates();
+      } catch (rateErr) {
+        logger.error('Crypto rate lookup failed for logistics shipment:', rateErr.message);
+        return res.status(503).json({ success: false, message: 'Crypto market rates are temporarily unavailable. Please try again.' });
+      }
+      const price = rates?.[selectedCoin];
       if (!price || price <= 0) {
         return res.status(400).json({ success: false, message: 'Failed to retrieve market conversion price' });
       }
@@ -543,7 +561,15 @@ router.patch('/shipments/:id/status', auth, authorize('admin', 'super_admin'), a
     const { id } = req.params;
     const nextStatus = sanitizeText(req.body.status);
     const notes = sanitizeText(req.body.notes);
-    const proof = req.body.proof ?? req.body.deliveryProof ?? null;
+    const rawProof = req.body.proof ?? req.body.deliveryProof ?? null;
+    let proof = null;
+    if (rawProof) {
+      const proofCheck = validateSafeAssetRef(rawProof, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!proofCheck.ok) {
+        return res.status(400).json({ success: false, message: proofCheck.message });
+      }
+      proof = proofCheck.value;
+    }
 
     if (!DISPATCHABLE_STATUSES.includes(nextStatus)) {
       return res.status(400).json({
@@ -736,7 +762,15 @@ router.get('/driver/tasks', auth, authorize('driver', 'admin', 'super_admin'), a
 router.patch('/driver/tasks/:id', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, note, proofUrl, module = 'logistics' } = req.body;
+    const { status, note, proofUrl: rawProofUrl, module = 'logistics' } = req.body;
+    let proofUrl = null;
+    if (rawProofUrl) {
+      const proofCheck = validateSafeAssetRef(rawProofUrl, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!proofCheck.ok) {
+        return res.status(400).json({ success: false, message: proofCheck.message });
+      }
+      proofUrl = proofCheck.value;
+    }
 
     if (!['logistics','fuel'].includes(module)) return res.status(400).json({success:false,message:'Invalid module'});
     const allowed = module === 'fuel' ? ['accepted','dispatched','delivered'] : ['accepted','picked_up','in_transit','delivered'];

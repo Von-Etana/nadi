@@ -8,6 +8,7 @@ const logger = require('../utils/logger');
 const supabase = require('../utils/supabase');
 const quidaxService = require('../services/quidax');
 const { createNotification } = require('../services/notification');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
 
 function getNetworkForSymbol(symbol) {
   switch (symbol.toLowerCase()) {
@@ -301,7 +302,15 @@ router.post('/buy', auth, [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { crypto, amount } = req.body; // amount is in NGN Naira
+    const { crypto, amount, transactionPin } = req.body; // amount is in NGN Naira
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
     const symbol = crypto.toLowerCase();
 
     // 1. Fetch current price to calculate coin quantity with buy margin
@@ -372,7 +381,15 @@ router.post('/sell', auth, [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { crypto, amount } = req.body; // amount is in Crypto coin quantity
+    const { crypto, amount, transactionPin } = req.body; // amount is in Crypto coin quantity
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
     const symbol = crypto.toLowerCase();
 
     // 1. Fetch current price to calculate Naira payout with sell margin
@@ -443,7 +460,15 @@ router.post('/swap', auth, [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { fromCrypto, toCrypto, amount } = req.body;
+    const { fromCrypto, toCrypto, amount, transactionPin } = req.body;
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
     const fromSymbol = fromCrypto.toLowerCase();
     const toSymbol = toCrypto.toLowerCase();
 
@@ -451,11 +476,16 @@ router.post('/swap', auth, [
       return res.status(400).json({ success: false, message: 'Cannot swap identical assets' });
     }
 
-    // 1. Fetch resolved rates (honoring admin overrides + live market fallback)
+    // 1. Fetch resolved rates with configured margins
     const cryptoSettings = await getCryptoSettings();
+    const buyMargin = Number(cryptoSettings.buyMarginPercent ?? 1.5);
+    const sellMargin = Number(cryptoSettings.sellMarginPercent ?? -1.5);
+    if (!Number.isFinite(buyMargin) || buyMargin < 0 || !Number.isFinite(sellMargin) || sellMargin <= -100 || sellMargin > 0) {
+      throw new Error('Invalid swap margin configuration');
+    }
     const baseRates = await getTradeRates();
-    const fromPrice = baseRates[fromSymbol].bid;
-    const toPrice = baseRates[toSymbol].ask;
+    const fromPrice = baseRates[fromSymbol].bid * (1 + sellMargin / 100);
+    const toPrice = baseRates[toSymbol].ask * (1 + buyMargin / 100);
 
     const toQty = amount * (fromPrice / toPrice);
     const reference = `CRY-SWP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
@@ -518,7 +548,15 @@ router.post('/withdraw', auth, [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { crypto, amount, address } = req.body;
+    const { crypto, amount, address, transactionPin } = req.body;
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
     const symbol = crypto.toLowerCase();
     const reference = `CRY-WTH-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 

@@ -328,6 +328,11 @@ describe('Auth Router Test Suite', () => {
         }))
       });
 
+      mockAnonAuth.signInWithPassword.mockResolvedValue({
+        data: { user: { id: 'user-1' }, session: { access_token: 't', refresh_token: 'r' } },
+        error: null
+      });
+
       setupMockReqRes({
         email: 'locked@example.com',
         password: 'Password1!'
@@ -341,7 +346,7 @@ describe('Auth Router Test Suite', () => {
         success: false,
         message: 'Account is temporarily locked. Please try again later.'
       });
-      expect(mockAnonAuth.signInWithPassword).not.toHaveBeenCalled();
+      expect(mockAnonAuth.signOut).toHaveBeenCalled();
     });
 
     it('rejects deactivated accounts before issuing a session', async () => {
@@ -363,6 +368,11 @@ describe('Auth Router Test Suite', () => {
         }))
       });
 
+      mockAnonAuth.signInWithPassword.mockResolvedValue({
+        data: { user: { id: 'user-1' }, session: { access_token: 't', refresh_token: 'r' } },
+        error: null
+      });
+
       setupMockReqRes({
         email: 'inactive@example.com',
         password: 'Password1!'
@@ -371,7 +381,7 @@ describe('Auth Router Test Suite', () => {
       const handler = getRouteHandler('/login', 'post');
       await handler(req, res);
 
-      expect(mockAnonAuth.signInWithPassword).not.toHaveBeenCalled();
+      expect(mockAnonAuth.signOut).toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(403);
       expect(res.json).toHaveBeenCalledWith({
         success: false,

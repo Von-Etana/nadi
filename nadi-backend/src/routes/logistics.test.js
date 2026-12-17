@@ -17,6 +17,9 @@ jest.mock('../services/what3words', () => ({
 jest.mock('../services/notification', () => ({
   createNotification: jest.fn().mockResolvedValue(true)
 }));
+jest.mock('../utils/pinGuard', () => ({
+  verifyUserTransactionPin: jest.fn().mockResolvedValue({ ok: true })
+}));
 jest.mock('../services/quidax', () => ({
   getLiveRates: jest.fn().mockResolvedValue({
     btc: 98500000,

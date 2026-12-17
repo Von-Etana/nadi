@@ -2419,11 +2419,15 @@ const AdminDashboard = () => {
                           <span className="ml-2 font-mono text-slate-600">{doc.idNumber}</span>
                         </div>
                         <div className="flex items-center gap-3">
-                          {doc.documentUrl && (
-                            <a href={doc.documentUrl} target="_blank" rel="noreferrer" className="text-[#ea580c] font-semibold hover:underline">
-                              View Document
-                            </a>
-                          )}
+                          {(() => {
+                            const rawUrl = String(doc.documentUrl || '').trim();
+                            const isSafeUrl = /^https?:\/\//i.test(rawUrl);
+                            return isSafeUrl ? (
+                              <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="text-[#ea580c] font-semibold hover:underline">
+                                View Document
+                              </a>
+                            ) : null;
+                          })()}
                           <span className="text-slate-400">{doc.submittedAt ? formatDate(doc.submittedAt) : ''}</span>
                         </div>
                       </div>
@@ -2676,11 +2680,11 @@ const AdminDashboard = () => {
                   <span className="font-mono font-bold select-all">{String(selectedGiftCardSale.card_pin || 'None')}</span>
                 </div>
               </div>
-              {Boolean(selectedGiftCardSale.card_image) && (
+              {Boolean(selectedGiftCardSale.card_image) && /^https?:\/\/|^data:image\/(?:png|jpeg|jpg|webp);base64,/i.test(String(selectedGiftCardSale.card_image).trim()) && (
                 <div className="space-y-1">
                   <Label>Submitted Card Image</Label>
                   <img
-                    src={String(selectedGiftCardSale.card_image)}
+                    src={String(selectedGiftCardSale.card_image).trim()}
                     alt="Gift card proof"
                     className="max-h-56 w-full object-contain rounded-xl border border-slate-200 bg-slate-50"
                   />

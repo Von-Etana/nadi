@@ -151,8 +151,8 @@ router.get('/virtual-account', auth, async (req, res) => {
 router.get('/transactions', auth, async (req, res) => {
   try {
     const { page = 1, limit = 20, type, startDate, endDate } = req.query;
-    const parsedPage = parseInt(page);
-    const parsedLimit = parseInt(limit);
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
 
     let query = supabase
       .from('transactions')
@@ -286,6 +286,20 @@ router.post('/transfer', auth, [
     }
 
     const { recipient, amount, transactionPin, narration } = req.body;
+    const numericAmount = Number(amount);
+
+    const { data: platformSetting } = await supabase
+      .from('operational_settings')
+      .select('value')
+      .eq('key', 'platform')
+      .maybeSingle();
+    const maxTransferAmount = Number(platformSetting?.value?.maxTransferAmount);
+    if (Number.isFinite(maxTransferAmount) && maxTransferAmount > 0 && numericAmount > maxTransferAmount) {
+      return res.status(400).json({
+        success: false,
+        message: `Transfer amount exceeds platform limit of ₦${maxTransferAmount.toLocaleString()}`
+      });
+    }
 
     // Verify transaction PIN (bcrypt stored in users table)
     const { data: userProfile, error: profileErr } = await supabase
@@ -402,7 +416,7 @@ router.post('/transfer', auth, [
       user: req.user.id,
       type: 'transaction',
       title: 'Transfer Successful',
-      message: `You sent ₦${amount.toLocaleString()} to ${recipientName}`,
+      message: `You sent ₦${numericAmount.toLocaleString()} to ${recipientName}`,
       relatedTo: { table: 'transactions', id: txResult.sender_tx_id }
     }).catch(err => logger.error('Failed to notify sender:', err));
 
@@ -410,7 +424,7 @@ router.post('/transfer', auth, [
       user: recipientUser.id,
       type: 'transaction',
       title: 'Money Received',
-      message: `You received ₦${amount.toLocaleString()} from ${senderName}`,
+      message: `You received ₦${numericAmount.toLocaleString()} from ${senderName}`,
       relatedTo: { table: 'transactions', id: txResult.recipient_tx_id }
     }).catch(err => logger.error('Failed to notify recipient:', err));
 
@@ -525,7 +539,7 @@ router.post('/withdraw', auth, [
 
       if (transferResponse.data?.status === 'success' && transferResponse.data?.data?.id) {
         // Update transaction provider details
-        await supabase
+        const { error: providerSaveError } = await supabase
           .from('transactions')
           .update({
             provider: {
@@ -534,6 +548,10 @@ router.post('/withdraw', auth, [
             }
           })
           .eq('id', txId);
+        if (providerSaveError) {
+          logger.error(`Withdrawal provider reference save failed for ${txId}:`, providerSaveError);
+          return res.status(202).json({ success: true, message: 'Withdrawal submitted; transaction is being reconciled.', transaction: { id: txId, reference, amount, status: 'pending' } });
+        }
 
         res.json({
           success: true,
@@ -654,9 +672,13 @@ router.get('/banks', auth, async (req, res) => {
 // @access  Private
 router.post('/verify-account', auth, [
   body('bankCode').notEmpty(),
-  body('accountNumber').isLength({ min: 10, max: 10 })
+  body('accountNumber').matches(/^\d{10}$/).withMessage('Account number must be 10 digits')
 ], async (req, res) => {
   try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, errors: errors.array() });
+    }
     const { bankCode, accountNumber } = req.body;
 
     const response = await axios.post(

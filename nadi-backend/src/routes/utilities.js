@@ -7,6 +7,12 @@ const { auth } = require('../middleware/auth');
 const { createNotification } = require('../services/notification');
 const reloadly = require('../services/reloadly');
 const logger = require('../utils/logger');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
+
+function isDeterministicProviderRejection(err) {
+  const status = err?.response?.status;
+  return Boolean(err?.response && status >= 400 && status < 500);
+}
 
 // @route   GET /api/v1/utilities/categories
 // @desc    Get utility categories
@@ -157,7 +163,21 @@ router.post('/pay', auth, [
       });
     }
 
-    const { category, provider, customerReference, amount, metadata = {} } = req.body;
+    const { category, provider, customerReference, amount, metadata = {}, transactionPin } = req.body;
+    if (!/^\d+$/.test(String(provider || '').trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid provider ID' });
+    }
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
+    const safeMetadata = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? { accountName: typeof metadata.accountName === 'string' ? metadata.accountName.slice(0, 120) : undefined }
+      : {};
     const reference = `UTL-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // Get Biller details to find name for description
@@ -180,7 +200,7 @@ router.post('/pay', auth, [
       p_type: 'utility_payment',
       p_category: 'utility',
       p_description: `${providerName} ${category} payment`,
-      p_metadata: metadata,
+      p_metadata: safeMetadata,
       p_details: {
         provider,
         serviceType: category,
@@ -209,7 +229,7 @@ router.post('/pay', auth, [
 
       // Update transaction status to completed
       const token = reloadlyResponse.token || reloadlyResponse.pinCode || null;
-      await supabase
+      const { error: completionError } = await supabase
         .from('transactions')
         .update({
           status: 'completed',
@@ -222,6 +242,10 @@ router.post('/pay', auth, [
           }
         })
         .eq('id', txId);
+      if (completionError) {
+        logger.error(`Utility completion update failed for ${txId}:`, completionError);
+        return res.status(202).json({ success: true, message: 'Provider accepted the payment; transaction is being reconciled.', transaction: { id: txId, reference, amount, status: 'pending' } });
+      }
 
       // Create notification
       await createNotification({
@@ -243,19 +267,30 @@ router.post('/pay', auth, [
         }
       });
     } catch (reloadlyError) {
-      logger.error('Reloadly payment failed, rolling back debit:', reloadlyError.message);
+      logger.error('Reloadly payment error:', reloadlyError.message);
 
-      // Refund the debit
-      await supabase.rpc('refund_wallet_debit', {
-        p_tx_id: txId,
-        p_user_id: req.user.id,
-        p_amount: amount,
-        p_reason: reloadlyError.message || 'Payment gateway failed'
-      });
+      if (isDeterministicProviderRejection(reloadlyError)) {
+        const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
+          p_tx_id: txId,
+          p_user_id: req.user.id,
+          p_amount: amount,
+          p_reason: reloadlyError.message || 'Payment gateway rejected request'
+        });
+        if (refundErr || !refundRes?.success) {
+          logger.error(`Failed to refund utility debit ${txId}:`, refundErr);
+          return res.status(503).json({ success: false, message: 'Payment rejected; refund is being reconciled. Contact support with the reference.', reference });
+        }
+        return res.status(400).json({
+          success: false,
+          message: 'Payment rejected by provider. Wallet refunded.'
+        });
+      }
 
-      res.status(400).json({
-        success: false,
-        message: reloadlyError.message || 'Payment failed. Wallet refunded.'
+      logger.warn(`Keeping utility payment ${txId} pending due to uncertain provider state`);
+      return res.status(202).json({
+        success: true,
+        message: `Payment status is pending verification. Contact support with reference ${reference} if it does not update.`,
+        transaction: { id: txId, reference, amount, status: 'pending' }
       });
     }
   } catch (error) {
@@ -284,7 +319,18 @@ router.post('/airtime', auth, [
       });
     }
 
-    const { network, phoneNumber, amount } = req.body;
+    const { network, phoneNumber, amount, transactionPin } = req.body;
+    if (!/^\d+$/.test(String(network || '').trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid network operator ID' });
+    }
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
     const reference = `AIR-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // Execute atomic DB wallet debit and transaction insertion
@@ -322,13 +368,17 @@ router.post('/airtime', auth, [
       });
 
       // Update transaction status to completed
-      await supabase
+      const { error: completionError } = await supabase
         .from('transactions')
         .update({
           status: 'completed',
           completed_at: new Date().toISOString()
         })
         .eq('id', txId);
+      if (completionError) {
+        logger.error(`Airtime completion update failed for ${txId}:`, completionError);
+        return res.status(202).json({ success: true, message: 'Provider accepted the airtime purchase; transaction is being reconciled.', transaction: { id: txId, reference, amount, status: 'pending' } });
+      }
 
       // Create notification
       await createNotification({
@@ -349,19 +399,30 @@ router.post('/airtime', auth, [
         }
       });
     } catch (reloadlyError) {
-      logger.error('Reloadly airtime purchase failed, rolling back:', reloadlyError.message);
+      logger.error('Reloadly airtime error:', reloadlyError.message);
 
-      // Refund the debit
-      await supabase.rpc('refund_wallet_debit', {
-        p_tx_id: txId,
-        p_user_id: req.user.id,
-        p_amount: amount,
-        p_reason: reloadlyError.message || 'Payment gateway failed'
-      });
+      if (isDeterministicProviderRejection(reloadlyError)) {
+        const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
+          p_tx_id: txId,
+          p_user_id: req.user.id,
+          p_amount: amount,
+          p_reason: reloadlyError.message || 'Payment gateway rejected request'
+        });
+        if (refundErr || !refundRes?.success) {
+          logger.error(`Failed to refund airtime debit ${txId}:`, refundErr);
+          return res.status(503).json({ success: false, message: 'Airtime rejected; refund is being reconciled. Contact support with the reference.', reference });
+        }
+        return res.status(400).json({
+          success: false,
+          message: 'Airtime purchase rejected by provider. Wallet refunded.'
+        });
+      }
 
-      res.status(400).json({
-        success: false,
-        message: reloadlyError.message || 'Purchase failed. Wallet refunded.'
+      logger.warn(`Keeping airtime purchase ${txId} pending due to uncertain provider state`);
+      return res.status(202).json({
+        success: true,
+        message: `Airtime status is pending verification. Contact support with reference ${reference} if it does not update.`,
+        transaction: { id: txId, reference, amount, status: 'pending' }
       });
     }
   } catch (error) {
@@ -380,10 +441,10 @@ router.get('/data-plans', auth, async (req, res) => {
   try {
     const { network } = req.query;
 
-    if (!network) {
+    if (!network || !/^\d+$/.test(String(network).trim())) {
       return res.status(400).json({
         success: false,
-        message: 'Network (operator ID) is required'
+        message: 'Valid numeric network (operator ID) is required'
       });
     }
 
@@ -440,12 +501,24 @@ router.post('/data', auth, [
       });
     }
 
-    const { network, phoneNumber, planCode } = req.body;
+    const { network, phoneNumber, planCode, transactionPin } = req.body;
+    if (!/^\d+$/.test(String(network || '').trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid network operator ID' });
+    }
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
 
     // Get operator details to verify the plan and get its price/name
     const operator = await reloadly.getOperatorById(network);
-    const isPlanValid = (operator.fixedAmountsDescriptions && operator.fixedAmountsDescriptions[planCode]) ||
-                        (operator.fixedAmounts && operator.fixedAmounts.map(a => a.toString()).includes(planCode.toString()));
+    const planKey = String(planCode);
+    const isPlanValid = (operator.fixedAmountsDescriptions && Object.hasOwn(operator.fixedAmountsDescriptions, planKey)) ||
+                        (operator.fixedAmounts && operator.fixedAmounts.map(a => a.toString()).includes(planKey));
 
     if (!isPlanValid) {
       return res.status(400).json({
@@ -454,7 +527,10 @@ router.post('/data', auth, [
       });
     }
 
-    const amount = parseFloat(planCode);
+    const amount = parseFloat(planKey);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid plan amount' });
+    }
     const planName = (operator.fixedAmountsDescriptions && operator.fixedAmountsDescriptions[planCode]) || `${amount} Data Plan`;
     const reference = `DAT-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
@@ -495,13 +571,17 @@ router.post('/data', auth, [
       });
 
       // Update transaction status to completed
-      await supabase
+      const { error: completionError } = await supabase
         .from('transactions')
         .update({
           status: 'completed',
           completed_at: new Date().toISOString()
         })
         .eq('id', txId);
+      if (completionError) {
+        logger.error(`Data completion update failed for ${txId}:`, completionError);
+        return res.status(202).json({ success: true, message: 'Provider accepted the data purchase; transaction is being reconciled.', transaction: { id: txId, reference, amount, status: 'pending' } });
+      }
 
       // Create notification
       await createNotification({
@@ -523,19 +603,30 @@ router.post('/data', auth, [
         }
       });
     } catch (reloadlyError) {
-      logger.error('Reloadly data purchase failed, rolling back:', reloadlyError.message);
+      logger.error('Reloadly data error:', reloadlyError.message);
 
-      // Refund the debit
-      await supabase.rpc('refund_wallet_debit', {
-        p_tx_id: txId,
-        p_user_id: req.user.id,
-        p_amount: amount,
-        p_reason: reloadlyError.message || 'Payment gateway failed'
-      });
+      if (isDeterministicProviderRejection(reloadlyError)) {
+        const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
+          p_tx_id: txId,
+          p_user_id: req.user.id,
+          p_amount: amount,
+          p_reason: reloadlyError.message || 'Payment gateway rejected request'
+        });
+        if (refundErr || !refundRes?.success) {
+          logger.error(`Failed to refund data debit ${txId}:`, refundErr);
+          return res.status(503).json({ success: false, message: 'Data purchase rejected; refund is being reconciled. Contact support with the reference.', reference });
+        }
+        return res.status(400).json({
+          success: false,
+          message: 'Data purchase rejected by provider. Wallet refunded.'
+        });
+      }
 
-      res.status(400).json({
-        success: false,
-        message: reloadlyError.message || 'Purchase failed. Wallet refunded.'
+      logger.warn(`Keeping data purchase ${txId} pending due to uncertain provider state`);
+      return res.status(202).json({
+        success: true,
+        message: `Data purchase status is pending verification. Contact support with reference ${reference} if it does not update.`,
+        transaction: { id: txId, reference, amount, status: 'pending' }
       });
     }
   } catch (error) {

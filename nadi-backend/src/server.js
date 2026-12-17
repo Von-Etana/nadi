@@ -42,6 +42,7 @@ validateEnv();
 // Express App Setup
 // ==============================
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // ==============================
@@ -111,9 +112,9 @@ app.use(cors({
 app.use(compression());
 
 // Body parsing — webhooks need raw body for signature verification
-app.use('/api/v1/webhooks', express.raw({ type: 'application/json' }));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use('/api/v1/webhooks', express.raw({ type: 'application/json', limit: '1mb' }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
 
 // Parse raw body back to JSON for webhook routes
@@ -154,6 +155,11 @@ const authLimiter = rateLimit({
 app.use('/api/v1/auth/login', authLimiter);
 app.use('/api/v1/auth/register', authLimiter);
 app.use('/api/v1/auth/forgot-password', authLimiter);
+app.use('/api/v1/auth/reset-password', authLimiter);
+app.use('/api/v1/auth/transaction-pin', authLimiter);
+app.use('/api/v1/auth/transaction-pin/verify', authLimiter);
+app.use('/api/v1/auth/2fa/verify', authLimiter);
+app.use('/api/v1/auth/2fa/disable', authLimiter);
 
 // Strict rate limit for financial endpoints
 const financialLimiter = rateLimit({
@@ -294,7 +300,7 @@ const io = new Server(server, {
 
 // Socket.IO authentication middleware — verify JWT directly with Supabase
 io.use(async (socket, next) => {
-  const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+  const token = socket.handshake.auth?.token;
   
   if (!token) {
     return next(new Error('Authentication required'));

@@ -8,6 +8,8 @@ const supabase = require('../utils/supabase');
 const reloadly = require('../services/reloadly');
 const crypto = require('crypto');
 const { quoteGiftCard, settleGiftCard, reconcileGiftCard } = require('../services/giftcardPurchases');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
+const { validateSafeAssetRef } = require('../utils/uploadGuard');
 
 const FALLBACK_CARDS = [
   { id: 'amazon', name: 'Amazon', currencies: ['USD', 'GBP', 'EUR'], minValue: 10, maxValue: 500, provider: 'manual' },
@@ -167,6 +169,14 @@ router.post('/quote', auth, async (req, res) => {
 
 router.post('/buy', auth, async (req, res) => {
   try {
+    const pinCheck = await verifyUserTransactionPin(req.user.id, req.body.transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
     if (!req.body.quoteId) return res.status(400).json({ success: false, message: 'Request a current purchase quote first' });
     const { data: started, error } = await supabase.rpc('start_giftcard_purchase', {
       p_quote_id: req.body.quoteId, p_user_id: req.user.id
@@ -184,7 +194,7 @@ router.post('/buy', auth, async (req, res) => {
     } catch (providerError) {
       if (providerError.definitiveRejection) {
         const settled = await settleGiftCard(card, { status:'FAILED' });
-        return res.status(400).json({ success:false, card:settled.card, message:'Purchase rejected and refunded' });
+        return res.status(400).json({ success:false, card: settled?.card || card, message:'Purchase rejected and refunded' });
       }
       logger.warn('Gift card awaiting reconciliation: ' + card.review.reference);
     }
@@ -208,6 +218,14 @@ router.post('/sell', auth, [
     }
 
     const { cardType, amount, currency, cardCode, cardPin, cardImage } = req.body;
+    let safeCardImage = null;
+    if (cardImage) {
+      const imageCheck = validateSafeAssetRef(cardImage, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!imageCheck.ok) {
+        return res.status(400).json({ success: false, message: imageCheck.message });
+      }
+      safeCardImage = imageCheck.value;
+    }
     const amountNum = Number(amount);
     const settings = await getGiftcardSettings();
     const rate = getRate(settings.rates, cardType, currency);
@@ -225,7 +243,7 @@ router.post('/sell', auth, [
         card_currency: currency,
         card_code: cardCode,
         card_pin: cardPin || null,
-        card_image: cardImage || null,
+        card_image: safeCardImage,
         rate,
         payout_amount: payoutNaira,
         payout_currency: 'NGN',

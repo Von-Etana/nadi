@@ -187,7 +187,7 @@ export const UtilitiesTab = () => {
   };
 
   // Submit Bill Payment
-  const executePayBill = async () => {
+  const executePayBill = async (transactionPin: string) => {
     setPayError(null);
     setPaySuccess(null);
     setTokenGenerated(null);
@@ -199,11 +199,12 @@ export const UtilitiesTab = () => {
         const res = await utilitiesApi.buyAirtime({
           network: selectedProvider,
           phoneNumber,
-          amount: parseFloat(amount)
+          amount: parseFloat(amount),
+          transactionPin
         });
 
         if (res.data && res.data.success) {
-          setPaySuccess(`Airtime purchase of ₦${parseFloat(amount).toLocaleString()} for ${phoneNumber} was successful.`);
+          setPaySuccess(res.data.transaction?.status === 'pending' ? res.data.message || 'Airtime purchase is processing.' : `Airtime purchase of ₦${parseFloat(amount).toLocaleString()} for ${phoneNumber} was successful.`);
           setPhoneNumber('');
           setAmount('');
         } else {
@@ -214,11 +215,12 @@ export const UtilitiesTab = () => {
         const res = await utilitiesApi.buyData({
           network: selectedProvider,
           phoneNumber,
-          planCode: selectedPlan
+          planCode: selectedPlan,
+          transactionPin
         });
 
         if (res.data && res.data.success) {
-          setPaySuccess(`Data bundle purchase for ${phoneNumber} was successful.`);
+          setPaySuccess(res.data.transaction?.status === 'pending' ? res.data.message || 'Data purchase is processing.' : `Data bundle purchase for ${phoneNumber} was successful.`);
           setPhoneNumber('');
           setSelectedPlan('');
         } else {
@@ -230,11 +232,12 @@ export const UtilitiesTab = () => {
           category: selectedCategory!,
           provider: selectedProvider,
           customerReference: referenceNumber,
-          amount: parseFloat(amount)
+          amount: parseFloat(amount),
+          transactionPin
         });
 
         if (res.data && res.data.success) {
-          setPaySuccess(`Utility payment of ₦${parseFloat(amount).toLocaleString()} was successful.`);
+          setPaySuccess(res.data.transaction?.status === 'pending' ? res.data.message || 'Utility payment is processing.' : `Utility payment of ₦${parseFloat(amount).toLocaleString()} was successful.`);
           if (res.data.transaction?.token) {
             setTokenGenerated(res.data.transaction.token);
           }

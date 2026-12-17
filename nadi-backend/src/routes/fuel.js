@@ -7,6 +7,7 @@ const { auth } = require('../middleware/auth');
 const what3words = require('../services/what3words');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
 
 const DEFAULT_PRICES = {
   fuel: {
@@ -92,7 +93,7 @@ router.get('/prices', auth, async (req, res) => {
 router.post('/orders', auth, [
   body('type').isIn(['fuel', 'gas']).withMessage('Type must be fuel or gas'),
   body('subtype').optional().notEmpty().withMessage('Subtype is required'),
-  body('quantity').isFloat({ min: 1 }).withMessage('Quantity must be at least 1'),
+  body('quantity').isInt({ min: 1, max: 1000 }).withMessage('Quantity must be a whole number between 1 and 1000'),
   body('deliveryAddress').notEmpty().withMessage('Delivery address is required'),
   body('phoneNumber').notEmpty().withMessage('Phone number is required'),
   body('priority').optional().isIn(['normal', 'high']).withMessage('Invalid priority'),
@@ -115,10 +116,23 @@ router.post('/orders', auth, [
       priority = 'normal',
       scheduledDate,
       customerNotes,
-      notes
+      notes,
+      transactionPin
     } = req.body;
 
-    const qtyNum = parseFloat(quantity);
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
+      });
+    }
+
+    const qtyNum = parseInt(quantity, 10);
+    if (!Number.isInteger(qtyNum) || qtyNum < 1 || (type === 'gas' && qtyNum > 50)) {
+      return res.status(400).json({ success: false, message: 'Invalid order quantity' });
+    }
     const prices = await getFuelPrices();
     const subtype = requestedSubtype || (type === 'fuel' ? fuelType : cylinderSize);
     if (!subtype) {

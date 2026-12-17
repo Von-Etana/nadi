@@ -14,6 +14,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { giftCardsApi } from '@/services/api';
+import { usePinConfirmation } from '@/hooks/usePinConfirmation';
+import { TransactionPinModal } from '@/components/TransactionPinModal';
 import {
   AmazonIcon,
   AppleIcon,
@@ -26,6 +28,14 @@ import {
 } from '@/components/icons';
 
 export const GiftCardsTab = () => {
+  const {
+    pinModalOpen,
+    pinModalTitle,
+    pinModalDescription,
+    requestPin,
+    handlePinSuccess,
+    closePinModal
+  } = usePinConfirmation();
   const [activeSubTab, setActiveSubTab] = useState<'buy' | 'sell' | 'redeem' | 'history'>('buy');
   const [availableCards, setAvailableCards] = useState<any[]>([]);
   const [rates, setRates] = useState<any>({});
@@ -145,14 +155,8 @@ export const GiftCardsTab = () => {
     }
   }, [activeSubTab]);
 
-  const handleBuy = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentQuote || new Date(currentQuote.expiresAt).getTime() <= Date.now()) {
-      setBuyError('Refresh the purchase price before confirming.');
-      setQuoteRevision(value => value + 1);
-      return;
-    }
-    if (!buyCardType || !buyAmount) return;
+  const executeBuy = async (transactionPin: string) => {
+    if (!currentQuote || !buyCardType || !buyAmount) return;
     try {
       setBuyLoading(true);
       setBuySuccess(null);
@@ -161,7 +165,8 @@ export const GiftCardsTab = () => {
         quoteId: currentQuote.id,
         cardType: buyCardType,
         amount: parseFloat(buyAmount),
-        currency: buyCurrency
+        currency: buyCurrency,
+        transactionPin
       });
       if (res.data && res.data.success) {
         setBuySuccess(res.data.message || 'Gift card purchase successful!');
@@ -174,6 +179,20 @@ export const GiftCardsTab = () => {
     } finally {
       setBuyLoading(false);
     }
+  };
+
+  const handleBuy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentQuote || new Date(currentQuote.expiresAt).getTime() <= Date.now()) {
+      setBuyError('Refresh the purchase price before confirming.');
+      setQuoteRevision(value => value + 1);
+      return;
+    }
+    if (!buyCardType || !buyAmount) return;
+    await requestPin(executeBuy, {
+      title: 'Confirm Gift Card Purchase',
+      description: `Enter your 4-digit PIN to purchase this ${buyCardType} gift card`
+    });
   };
 
   const handleSell = async (e: React.FormEvent) => {
@@ -760,6 +779,13 @@ export const GiftCardsTab = () => {
           )}
         </div>
       )}
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={closePinModal}
+        onSuccess={handlePinSuccess}
+        title={pinModalTitle}
+        description={pinModalDescription}
+      />
     </div>
   );
 };

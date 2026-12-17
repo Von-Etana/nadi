@@ -26,27 +26,27 @@ const FAQ = () => {
   const faqs = [
     {
       question: 'How do I create an account?',
-      answer: 'Creating an account is quick and easy. Simply download the QuickPay app or visit our website, click "Sign Up," and enter your email or phone number. You will receive a verification code to confirm your identity, and then you are all set to start using QuickPay!',
+      answer: 'Select Sign Up, provide your details, and complete the account registration steps. You can then sign in to your Nadi account.',
     },
     {
       question: 'What are the transfer fees?',
-      answer: 'QuickPay offers some of the lowest fees in the industry. Domestic transfers are often free, while international transfers typically cost between 0.5% to 1% of the transfer amount. There are no hidden fees - what you see is what you pay.',
+      answer: 'Review the amount and any applicable charges shown before confirming a transfer.',
     },
     {
       question: 'How long do transfers take?',
-      answer: 'Most transfers on QuickPay are instant, especially for domestic transactions. International transfers may take 1-2 business days depending on the destination country and banking system. You will always see the estimated delivery time before confirming your transfer.',
+      answer: 'Wallet transfers are recorded in your transaction history. Bank withdrawals may remain pending while the provider confirms their status.',
     },
     {
       question: 'Is my money secure?',
-      answer: 'Absolutely! QuickPay uses bank-grade 256-bit encryption to protect your data and transactions. We are SOC 2 certified, PCI DSS compliant, and use advanced fraud detection systems. Your funds are also held in segregated accounts for added security.',
+      answer: 'Nadi supports transaction PINs and two-factor authentication. Never share your password, PIN, or verification codes.',
     },
     {
       question: 'Which countries can I send money to?',
-      answer: 'QuickPay supports transfers to over 150 countries worldwide. We support 50+ currencies and are constantly expanding our coverage. You can check if your destination country is supported directly in the app before initiating a transfer.',
+      answer: 'Nadi currently supports wallet transfers between registered users and eligible bank withdrawals in Nigeria.',
     },
     {
       question: 'How do I verify my identity?',
-      answer: 'Identity verification is required for security and regulatory compliance. Simply upload a photo of your government-issued ID (passport, driver license, or national ID) and take a selfie. Our AI-powered system verifies your identity within minutes in most cases.',
+      answer: 'Open Settings to provide your identity details and upload a PDF or image of your government-issued ID for review.',
     },
   ];
 
@@ -68,7 +68,7 @@ const FAQ = () => {
               <span className="text-gradient">Questions</span>
             </h2>
             <p className="text-lg text-[#666] mb-8 reveal stagger-2">
-              Everything you need to know about QuickPay. Can not find what you are looking for? Contact our support team.
+              Everything you need to know about Nadi. Cannot find what you are looking for? Contact our support team.
             </p>
 
             {/* Illustration */}
@@ -89,7 +89,7 @@ const FAQ = () => {
                 </div>
                 <div>
                   <p className="font-semibold text-[#1a1a1a]">Still have questions?</p>
-                  <p className="text-sm text-[#666]">Our support team is here to help 24/7</p>
+                  <p className="text-sm text-[#666]">Send a support request from your account.</p>
                 </div>
               </div>
             </div>

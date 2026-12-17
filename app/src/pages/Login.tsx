@@ -23,7 +23,8 @@ const Login = () => {
     twoFactorCode: '',
   });
 
-  const fromPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || '/dashboard';
+  const rawFromPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
+  const fromPath = rawFromPath && /^\/(?!\/)/.test(rawFromPath) ? rawFromPath : '/dashboard';
 
   // On mount: clear any stale cached session so the user must log in fresh.
   // This prevents auto-redirect from a previous session sitting in localStorage.

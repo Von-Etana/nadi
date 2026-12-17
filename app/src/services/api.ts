@@ -291,7 +291,7 @@ export const utilitiesApi = {
   },
 
   async getProviders(category: string) {
-    return httpClient.get(`/utilities/providers?category=${category}`);
+    return httpClient.get(`/utilities/providers?category=${encodeURIComponent(category)}`);
   },
 
   async validateMeter(data: {
@@ -318,6 +318,7 @@ export const utilitiesApi = {
     customerReference: string;
     amount: number;
     metadata?: any;
+    transactionPin?: string;
   }) {
     return httpClient.post('/utilities/pay', data);
   },
@@ -326,6 +327,7 @@ export const utilitiesApi = {
     network: string;
     phoneNumber: string;
     amount: number;
+    transactionPin?: string;
   }) {
     return httpClient.post('/utilities/airtime', data);
   },
@@ -334,12 +336,13 @@ export const utilitiesApi = {
     network: string;
     phoneNumber: string;
     planCode: string;
+    transactionPin?: string;
   }) {
     return httpClient.post('/utilities/data', data);
   },
 
   async getDataPlans(network: string) {
-    return httpClient.get(`/utilities/data-plans?network=${network}`);
+    return httpClient.get(`/utilities/data-plans?network=${encodeURIComponent(network)}`);
   },
 
   async getTransactionHistory() {
@@ -365,6 +368,7 @@ export const giftCardsApi = {
     cardType: string;
     amount: number;
     currency: string;
+    transactionPin?: string;
   }) {
     return httpClient.post('/giftcards/buy', data);
   },
@@ -407,13 +411,14 @@ export const cryptoApi = {
 
   async getWalletAddress(crypto: string, refresh?: boolean) {
     const query = refresh ? '?refresh=true' : '';
-    return httpClient.get(`/crypto/wallet/${crypto}${query}`);
+    return httpClient.get(`/crypto/wallet/${encodeURIComponent(crypto)}${query}`);
   },
 
   async buy(data: {
     crypto: string;
     amount: number;
     paymentMethod: string;
+    transactionPin?: string;
   }) {
     return httpClient.post('/crypto/buy', data);
   },
@@ -422,6 +427,7 @@ export const cryptoApi = {
     crypto: string;
     amount: number;
     destination: string;
+    transactionPin?: string;
   }) {
     return httpClient.post('/crypto/sell', data);
   },
@@ -430,6 +436,7 @@ export const cryptoApi = {
     fromCrypto: string;
     toCrypto: string;
     amount: number;
+    transactionPin?: string;
   }) {
     return httpClient.post('/crypto/swap', data);
   },
@@ -443,6 +450,7 @@ export const cryptoApi = {
     amount: number;
     address: string;
     network?: string;
+    transactionPin?: string;
   }) {
     return httpClient.post('/crypto/withdraw', data);
   },
@@ -464,12 +472,13 @@ export const logisticsApi = {
     deliveryMode?: 'door_to_door' | 'interstate';
     scheduledDate?: string | null;
     itemValue?: number;
+    transactionPin?: string;
   }) {
     return httpClient.post('/logistics/shipments', data);
   },
 
   async trackShipment(trackingNumber: string) {
-    return httpClient.get(`/logistics/track/${trackingNumber}`);
+    return httpClient.get(`/logistics/track/${encodeURIComponent(trackingNumber)}`);
   },
 
   async getShipments() {
@@ -488,7 +497,7 @@ export const logisticsApi = {
   },
 
   async cancelShipment(shipmentId: string) {
-    return httpClient.post(`/logistics/shipments/${shipmentId}/cancel`, {});
+    return httpClient.post(`/logistics/shipments/${encodeURIComponent(shipmentId)}/cancel`, {});
   },
 };
 
@@ -507,6 +516,7 @@ export const fuelApi = {
     priority?: 'normal' | 'high';
     scheduledDate?: string;
     customerNotes?: string;
+    transactionPin?: string;
   }) {
     return httpClient.post('/fuel/orders', data);
   },
@@ -759,8 +769,7 @@ export const adminApi = {
 
   // Export
   getExportUrl(type: 'transactions' | 'users' | 'operations') {
-    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
-    return `${baseUrl}/admin/export?type=${type}`;
+    return `${API_BASE_URL}/admin/export?type=${encodeURIComponent(type)}`;
   },
 
   // Broadcast & Audit Logs
@@ -798,9 +807,10 @@ export class WebSocketService {
 
   connect(token: string) {
     const wsUrl = import.meta.env.VITE_WS_URL || 'wss://api.nadidigital.com/ws';
-    this.ws = new WebSocket(`${wsUrl}?token=${token}`);
+    this.ws = new WebSocket(wsUrl);
 
     this.ws.onopen = () => {
+      this.ws?.send(JSON.stringify({ type: 'auth', token }));
       console.log('WebSocket connected');
       this.reconnectAttempts = 0;
     };

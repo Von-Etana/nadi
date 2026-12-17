@@ -46,9 +46,15 @@ const errorHandler = (err, req, res, next) => {
     error = { message, statusCode: 401 };
   }
 
-  res.status(error.statusCode || 500).json({
+  const statusCode = error.statusCode || 500;
+  const isProd = process.env.NODE_ENV === 'production';
+  const safeMessage = (isProd && statusCode >= 500)
+    ? 'Internal server error'
+    : (error.message || 'Server Error');
+
+  res.status(statusCode).json({
     success: false,
-    message: error.message || 'Server Error',
+    message: safeMessage,
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
     requestId,
   });

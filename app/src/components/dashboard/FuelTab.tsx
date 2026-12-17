@@ -121,7 +121,7 @@ export const FuelTab = () => {
     closePinModal
   } = usePinConfirmation();
 
-  const executePlaceOrder = async () => {
+  const executePlaceOrder = async (transactionPin: string) => {
     const qty = parseFloat(quantity);
     try {
       setSubmitLoading(true);
@@ -136,7 +136,8 @@ export const FuelTab = () => {
         phoneNumber: phoneNumber.trim(),
         priority: 'normal',
         scheduledDate: scheduledDate ? new Date(scheduledDate).toISOString() : undefined,
-        customerNotes: notes.trim() || undefined
+        customerNotes: notes.trim() || undefined,
+        transactionPin
       });
 
       if (res.data?.success) {

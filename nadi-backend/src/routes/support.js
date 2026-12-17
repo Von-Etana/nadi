@@ -5,6 +5,7 @@ const { body, validationResult } = require('express-validator');
 const supabase = require('../utils/supabase');
 const { auth } = require('../middleware/auth');
 const logger = require('../utils/logger');
+const { validateSafeAssetRef } = require('../utils/uploadGuard');
 
 const CATEGORIES = ['account', 'payment', 'transaction', 'technical', 'security', 'delivery', 'giftcard', 'fuel', 'utilities', 'crypto', 'other'];
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
@@ -35,6 +36,25 @@ router.post('/tickets', auth, [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
+    const rawAttachments = Array.isArray(req.body.attachments) ? req.body.attachments : [];
+    const safeAttachments = [];
+    for (const item of rawAttachments) {
+      if (typeof item === 'string') {
+        const check = validateSafeAssetRef(item, { allowDataImage: true, maxBytes: 2 * 1024 * 1024 });
+        if (!check.ok) return res.status(400).json({ success: false, message: `Invalid attachment: ${check.message}` });
+        safeAttachments.push(check.value);
+      } else if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.url === 'string') {
+        const check = validateSafeAssetRef(item.url, { allowDataImage: true, maxBytes: 2 * 1024 * 1024 });
+        if (!check.ok) return res.status(400).json({ success: false, message: `Invalid attachment: ${check.message}` });
+        safeAttachments.push({
+          url: check.value,
+          name: String(item.name || 'attachment').slice(0, 120)
+        });
+      } else {
+        return res.status(400).json({ success: false, message: 'Invalid attachment format' });
+      }
+    }
+
     const ticketPayload = {
       user_id: req.user.id,
       reference: ticketReference(),
@@ -43,7 +63,7 @@ router.post('/tickets', auth, [
       category: req.body.category,
       priority: req.body.priority || 'normal',
       status: 'open',
-      attachments: req.body.attachments || [],
+      attachments: safeAttachments,
       replies: []
     };
 
@@ -313,7 +333,7 @@ router.get('/chat/session', auth, async (req, res) => {
 // @desc    Send live chat message and get instant smart response
 // @access  Private
 router.post('/chat/send', auth, [
-  body('message').trim().notEmpty().withMessage('Message is required')
+  body('message').trim().isLength({ min: 1, max: 2000 }).withMessage('Message must be 1-2000 characters')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);

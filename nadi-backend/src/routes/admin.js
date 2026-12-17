@@ -148,6 +148,10 @@ function sanitizeSupportTicket(ticket) {
 router.use(auth);
 router.use(authorize('admin', 'super_admin'));
 
+function sanitizePostgrestSearch(value) {
+  return String(value || '').replace(/[,().*%\\]/g, ' ').trim().slice(0, 100);
+}
+
 // @route   GET /api/v1/admin/users
 // @desc    Get all users (paginated)
 // @access  Admin
@@ -157,15 +161,17 @@ router.get('/users', async (req, res) => {
     let query = supabase.from('users').select('*', { count: 'exact' });
 
     if (search) {
-      // Search first_name, last_name, email, phone
-      query = query.or(`first_name.ilike.%${search}%,last_name.ilike.%${search}%,email.ilike.%${search}%,phone.ilike.%${search}%`);
+      const safeSearch = sanitizePostgrestSearch(search);
+      if (safeSearch) {
+        query = query.or(`first_name.ilike.%${safeSearch}%,last_name.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,phone.ilike.%${safeSearch}%`);
+      }
     }
     if (status === 'active') query = query.eq('is_active', true);
     if (status === 'inactive') query = query.eq('is_active', false);
     if (kycStatus) query = query.eq('kyc_status', kycStatus);
 
-    const pageNum = parseInt(page);
-    const limitNum = parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
     const startIdx = (pageNum - 1) * limitNum;
     const endIdx = startIdx + limitNum - 1;
 
@@ -178,9 +184,10 @@ router.get('/users', async (req, res) => {
     res.json({
       success: true,
       users: users.map(user => {
-        // Remove secrets
+        // Remove secrets and sensitive PII
         delete user.transaction_pin;
         delete user.two_factor_auth;
+        delete user.bvn_number;
         return user;
       }),
       pagination: {
@@ -282,7 +289,27 @@ router.put('/users/:id', async (req, res) => {
         }
       }
     }
-    if (req.body.role) updates.role = req.body.role;
+    const { data: targetUser, error: targetErr } = await supabase
+      .from('users')
+      .select('id, role')
+      .eq('id', req.params.id)
+      .maybeSingle();
+    if (targetErr || !targetUser) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    if (['admin', 'super_admin'].includes(targetUser.role) && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Access denied: Only a super admin can modify administrative accounts' });
+    }
+    if (req.params.id === req.user.id && (req.body.role !== undefined || req.body.isActive === false)) {
+      return res.status(400).json({ success: false, message: 'You cannot change your own role or deactivate your own account' });
+    }
+
+    if (req.body.role) {
+      if (!['user', 'driver', 'admin', 'super_admin'].includes(req.body.role)) {
+        return res.status(400).json({ success: false, message: 'Invalid role specified' });
+      }
+      updates.role = req.body.role;
+    }
     if (req.body.accountType) updates.account_type = req.body.accountType;
     if (Object.keys(updates).length > 0) {
       updates.updated_at = new Date().toISOString();
@@ -336,7 +363,7 @@ router.put('/users/:id', async (req, res) => {
       walletUpdates.is_frozen = Boolean(req.body.walletFrozen);
       walletUpdates.freeze_reason = req.body.walletFrozen ? (req.body.freezeReason || 'Frozen by administrator') : null;
     }
-    if (req.body.limits && typeof req.body.limits === 'object') {
+    if (req.body.limits && typeof req.body.limits === 'object' && !Array.isArray(req.body.limits)) {
       walletUpdates.limits = req.body.limits;
     }
     if (Object.keys(walletUpdates).length > 0) {
@@ -403,6 +430,12 @@ router.put('/users/:id', async (req, res) => {
 // @access  Admin
 router.post('/users/:id/reset-pin', async (req, res) => {
   try {
+    const { data: targetUser } = await supabase.from('users').select('id, role').eq('id', req.params.id).maybeSingle();
+    if (!targetUser) return res.status(404).json({ success: false, message: 'User not found' });
+    if (['admin', 'super_admin'].includes(targetUser.role) && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Access denied: Only a super admin can reset an admin PIN' });
+    }
+
     const { data: user, error } = await supabase
       .from('users')
       .update({ transaction_pin: null, updated_at: new Date().toISOString() })
@@ -471,6 +504,15 @@ router.post('/users/:id/notify', async (req, res) => {
 // @access  Admin
 router.post('/users/:id/suspend', async (req, res) => {
   try {
+    if (req.params.id === req.user.id) {
+      return res.status(400).json({ success: false, message: 'You cannot suspend your own account' });
+    }
+    const { data: targetUser } = await supabase.from('users').select('id, role').eq('id', req.params.id).maybeSingle();
+    if (!targetUser) return res.status(404).json({ success: false, message: 'User not found' });
+    if (['admin', 'super_admin'].includes(targetUser.role) && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Access denied: Only a super admin can suspend an administrative account' });
+    }
+
     const { reason } = req.body;
     
     const { data: user, error } = await supabase
@@ -485,6 +527,7 @@ router.post('/users/:id/suspend', async (req, res) => {
     }
 
     logger.info(`Admin ${req.user.email} suspended user ${user.email}: ${reason || 'No reason provided'}`);
+    void logAdminAction(req, 'user.suspend', 'user', user.id, { reason: reason || 'No reason provided' });
 
     await createNotification({
       user_id: user.id,
@@ -504,8 +547,11 @@ router.post('/users/:id/suspend', async (req, res) => {
 // @route   POST /api/v1/admin/users/:id/wallet-adjust
 // @desc    Manually credit or debit a user's wallet with audit trail
 // @access  Admin
-router.post('/users/:id/wallet-adjust', async (req, res) => {
+router.post('/users/:id/wallet-adjust', authorize('super_admin'), async (req, res) => {
   try {
+    if (req.params.id === req.user.id) {
+      return res.status(400).json({ success: false, message: 'Administrators cannot adjust their own wallet balance' });
+    }
     const { type, amount, reason } = req.body;
     const numericAmount = parsePositiveNumber(amount);
     const normalizedType = normalizeAdminText(type).toLowerCase();
@@ -595,6 +641,7 @@ router.post('/users/:id/wallet-adjust', async (req, res) => {
     }).catch(err => logger.error('Wallet adjust notification error:', err));
 
     logger.info(`Admin ${req.user.email} adjusted wallet for ${user.email} (${normalizedType} ₦${numericAmount}): ${explanation}`);
+    void logAdminAction(req, 'user.wallet_adjust', 'user', user.id, { type: normalizedType, amount: numericAmount, reason: explanation, reference });
 
     res.json({
       success: true,
@@ -621,12 +668,14 @@ router.get('/transactions', async (req, res) => {
     if (type && type !== 'all') query = query.eq('type', type);
     if (category && category !== 'all') query = query.eq('category', category);
     if (search) {
-      const needle = String(search).trim();
-      query = query.or(`reference.ilike.%${needle}%,description.ilike.%${needle}%`);
+      const needle = sanitizePostgrestSearch(search);
+      if (needle) {
+        query = query.or(`reference.ilike.%${needle}%,description.ilike.%${needle}%`);
+      }
     }
 
-    const pageNum = parseInt(page);
-    const limitNum = parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
     const startIdx = (pageNum - 1) * limitNum;
     const endIdx = startIdx + limitNum - 1;
 
@@ -1304,14 +1353,16 @@ router.get('/support/tickets', async (req, res) => {
       .from('support_tickets')
       .select('*, user:users(first_name,last_name,email,phone)')
       .order('updated_at', { ascending: false })
-      .limit(Number(limit) || 100);
+      .limit(Math.min(100, Math.max(1, parseInt(limit, 10) || 100)));
 
     if (status && status !== 'all') query = query.eq('status', status);
     if (priority && priority !== 'all') query = query.eq('priority', priority);
     if (category && category !== 'all') query = query.eq('category', category);
     if (search) {
-      const needle = String(search).replaceAll(',', ' ');
-      query = query.or(`reference.ilike.%${needle}%,subject.ilike.%${needle}%,message.ilike.%${needle}%`);
+      const needle = sanitizePostgrestSearch(search);
+      if (needle) {
+        query = query.or(`reference.ilike.%${needle}%,subject.ilike.%${needle}%,message.ilike.%${needle}%`);
+      }
     }
 
     const { data: tickets, error } = await query;
@@ -1413,11 +1464,17 @@ router.post('/support/tickets/:id/reply', async (req, res) => {
       }
     ];
 
+    const nextStatus = req.body.status || 'waiting_customer';
+    const allowedReplyStatuses = ['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'];
+    if (!allowedReplyStatuses.includes(nextStatus)) {
+      return res.status(400).json({ success: false, message: 'Invalid ticket status' });
+    }
+
     const { data: ticket, error } = await supabase
       .from('support_tickets')
       .update({
         replies: nextReplies,
-        status: req.body.status || 'waiting_customer',
+        status: nextStatus,
         assigned_to: req.body.assignedTo || existing.assigned_to || req.user.email || req.user.id,
         updated_at: new Date().toISOString()
       })
@@ -1518,8 +1575,11 @@ router.get('/settings', async (req, res) => {
 router.put('/settings', authorize('super_admin'), async (req, res) => {
   try {
     const updates = req.body.settings || req.body;
+    if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
+      return res.status(400).json({ success: false, message: 'Invalid settings payload' });
+    }
     const entries = Object.entries(updates)
-      .filter(([key]) => ['platform', 'fuel', 'giftcards', 'crypto'].includes(key))
+      .filter(([key, value]) => ['platform', 'fuel', 'giftcards', 'crypto'].includes(key) && value && typeof value === 'object' && !Array.isArray(value))
       .map(([key, value]) => ({
         key,
         value,

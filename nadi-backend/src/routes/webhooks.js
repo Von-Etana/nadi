@@ -10,13 +10,22 @@ const logger = require('../utils/logger');
 const FLUTTERWAVE_WEBHOOK_SECRET = process.env.FLUTTERWAVE_WEBHOOK_SECRET;
 const QUIDAX_WEBHOOK_SECRET = process.env.QUIDAX_WEBHOOK_SECRET;
 
+function safeCompareStrings(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 // -------------------------------------------------------------
 // 1. FLUTTERWAVE WEBHOOK
 // -------------------------------------------------------------
 router.post('/flutterwave', async (req, res) => {
+  let claimedEventId = null;
   try {
     const signature = req.headers['verif-hash'];
-    if (!FLUTTERWAVE_WEBHOOK_SECRET || !signature || signature !== FLUTTERWAVE_WEBHOOK_SECRET) {
+    if (!FLUTTERWAVE_WEBHOOK_SECRET || !safeCompareStrings(signature, FLUTTERWAVE_WEBHOOK_SECRET)) {
       logger.warn('Flutterwave webhook signature verification failed');
       return res.status(401).json({ message: 'Invalid signature' });
     }
@@ -27,16 +36,20 @@ router.post('/flutterwave', async (req, res) => {
     logger.info(`Flutterwave webhook received: ${event.event} (eventId: ${eventId})`);
 
     if (eventId) {
-      const { data: existingKey } = await supabase
-        .from('idempotency_keys')
-        .select('id')
-        .eq('event_id', String(eventId))
-        .maybeSingle();
-
-      if (existingKey) {
-        logger.info(`Duplicate webhook event skipped: ${eventId}`);
-        return res.status(200).json({ received: true, skipped: true, message: 'Already processed' });
+      const { error: claimError } = await supabase.from('idempotency_keys').insert({
+        event_id: String(eventId),
+        event_type: event.event || 'charge.completed',
+        reference: event.data?.tx_ref || event.data?.reference || String(eventId),
+        payload: event
+      });
+      if (claimError) {
+        if (claimError.code === '23505') {
+          logger.info(`Duplicate webhook event skipped: ${eventId}`);
+          return res.status(200).json({ received: true, skipped: true, message: 'Already processed' });
+        }
+        throw claimError;
       }
+      claimedEventId = String(eventId);
     }
 
     if (event.event === 'transfer.completed') {
@@ -45,20 +58,13 @@ router.post('/flutterwave', async (req, res) => {
       await handleChargeCompleted(event.data, 'flutterwave');
     }
 
-    if (eventId) {
-      const { error: recordError } = await supabase.from('idempotency_keys').insert({
-        event_id: String(eventId),
-        event_type: event.event || 'charge.completed',
-        reference: event.data?.tx_ref || event.data?.reference || String(eventId),
-        payload: event
-      });
-      if (recordError && recordError.code !== '23505') throw recordError;
-    }
-
     res.status(200).json({ received: true });
   } catch (error) {
+    if (claimedEventId) {
+      await supabase.from('idempotency_keys').delete().eq('event_id', claimedEventId).catch(() => undefined);
+    }
     logger.error('Flutterwave webhook error:', error);
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Webhook processing failed' });
   }
 });
 
@@ -76,6 +82,10 @@ router.post('/quidax', async (req, res) => {
     const digest = sections[1]?.[1];
     if (!/^\d+$/.test(timestamp || '') || !/^[a-f0-9]{64}$/i.test(digest || '')) {
       return res.status(401).json({ message: 'Invalid signature' });
+    }
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (Math.abs(nowSeconds - Number(timestamp)) > 300) {
+      return res.status(401).json({ message: 'Webhook timestamp expired' });
     }
     const hash = crypto.createHmac('sha256', QUIDAX_WEBHOOK_SECRET)
       .update(timestamp + '.').update(req.rawBody).digest('hex');
@@ -117,7 +127,7 @@ router.post('/quidax', async (req, res) => {
     res.status(200).json({ received: true });
   } catch (error) {
     logger.error('Quidax webhook error:', error);
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Webhook processing failed' });
   }
 });
 

@@ -237,9 +237,13 @@ async function payBill({ billerId, amount, accountNumber, referenceId }) {
 }
 
 async function getOperatorById(operatorId) {
+  const normalizedId = String(operatorId || '').trim();
+  if (!/^\d+$/.test(normalizedId)) {
+    throw new Error('Invalid operator ID');
+  }
   try {
     const token = await getAccessToken('topups');
-    const response = await axios.get(`${TOPUPS_AUDIENCE}/operators/${operatorId}`, {
+    const response = await axios.get(`${TOPUPS_AUDIENCE}/operators/${normalizedId}`, {
       params: {
         suggestedAmountsMap: true,
         includeRange: true,

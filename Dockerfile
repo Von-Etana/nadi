@@ -14,5 +14,8 @@ COPY nadi-backend/ .
 # Expose port (default is 5000 for Nadi backend)
 EXPOSE 5000
 
+# Run as non-root user
+USER node
+
 # Start server
 CMD ["node", "src/server.js"]

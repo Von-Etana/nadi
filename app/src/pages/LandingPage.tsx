@@ -4,7 +4,6 @@ import Services from '@/sections/Services';
 import Features from '@/sections/Features';
 import Benefits from '@/sections/Benefits';
 import HowItWorks from '@/sections/HowItWorks';
-import Testimonials from '@/sections/Testimonials';
 import FAQ from '@/sections/FAQ';
 import CTA from '@/sections/CTA';
 import Footer from '@/sections/Footer';
@@ -23,7 +22,6 @@ const LandingPage = () => {
       <Features />
       <Benefits />
       <HowItWorks />
-      <Testimonials />
       <FAQ />
       <CTA />
       <Footer />

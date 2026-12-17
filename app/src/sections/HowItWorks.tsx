@@ -138,10 +138,10 @@ const HowItWorks = () => {
         {/* Bottom Stats */}
         <div className="mt-20 grid grid-cols-2 lg:grid-cols-4 gap-6 reveal">
           {[
-            { value: '2', label: 'Minutes to Sign Up' },
-            { value: '0', label: 'Hidden Fees' },
-            { value: '150+', label: 'Countries Supported' },
-            { value: '24/7', label: 'Customer Support' },
+            { value: '01', label: 'Create Account' },
+            { value: '02', label: 'Verify Identity' },
+            { value: '03', label: 'Add Funds' },
+            { value: '04', label: 'Use Services' },
           ].map((stat, index) => (
             <div key={index} className="text-center p-6 rounded-2xl bg-[#f5f5f5]">
               <p className="text-3xl lg:text-4xl font-bold text-gradient mb-1">{stat.value}</p>

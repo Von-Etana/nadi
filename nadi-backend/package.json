@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.10",
-    "jest": "^30.5.2"
+    "jest": "^30.4.2"
   },
   "overrides": {
     "@istanbuljs/load-nyc-config": {

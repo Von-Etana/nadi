@@ -11,8 +11,8 @@ const logger = require('../utils/logger');
 router.get('/', auth, async (req, res) => {
   try {
     const { page = 1, limit = 20, unreadOnly } = req.query;
-    const parsedPage = parseInt(page);
-    const parsedLimit = parseInt(limit);
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
 
     let query = supabase
       .from('notifications')
@@ -177,6 +177,9 @@ router.get('/preferences', auth, async (req, res) => {
 router.put('/preferences', auth, async (req, res) => {
   try {
     const nextPreferences = req.body.preferences || req.body;
+    if (!nextPreferences || typeof nextPreferences !== 'object' || Array.isArray(nextPreferences)) {
+      return res.status(400).json({ success: false, message: 'Invalid preferences payload' });
+    }
     const { data: preferences, error } = await supabase
       .from('notification_preferences')
       .update({

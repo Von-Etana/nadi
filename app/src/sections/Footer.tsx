@@ -179,7 +179,7 @@ const Footer = () => {
               <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
               All systems operational
             </span>
-            <span className="text-gray-500 text-sm">Licensed by CBN</span>
+            <span className="text-gray-500 text-sm">Nadi Digital Service</span>
           </div>
         </div>
       </div>
