@@ -4,6 +4,16 @@
 -- 3. Prevent self-transfer and deadlock-prone lock ordering in execute_wallet_transfer
 -- 4. Explicitly lock down EXECUTE permissions and search_path
 
+BEGIN;
+
+DO $$
+BEGIN
+    IF to_regprocedure('public.execute_wallet_deposit(uuid,numeric,text,text,text,text)') IS NULL THEN
+        RAISE EXCEPTION 'Apply migration 00015_verified_sessions_and_deposits.sql before 00018_security_hardening.sql';
+    END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.execute_wallet_transfer(
     p_sender_id UUID,
     p_recipient_id UUID,
@@ -358,3 +368,5 @@ GRANT EXECUTE ON FUNCTION public.execute_crypto_sale(UUID, TEXT, NUMERIC, NUMERI
 
 REVOKE ALL ON FUNCTION public.execute_wallet_deposit(UUID, NUMERIC, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.execute_wallet_deposit(UUID, NUMERIC, TEXT, TEXT, TEXT, TEXT) TO service_role;
+
+COMMIT;
