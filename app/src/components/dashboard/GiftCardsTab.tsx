@@ -98,12 +98,16 @@ export const GiftCardsTab = () => {
           if (availRes.data.cards && availRes.data.cards.length > 0) {
             setBuyCardType(availRes.data.cards[0].id);
             setBuyCurrency(availRes.data.cards[0].currencies?.[0] || 'USD');
-            setSellCardType(availRes.data.cards[0].id);
           }
         }
         
         if (ratesRes.data && ratesRes.data.success) {
-          setRates(ratesRes.data.rates || {});
+          const nextRates = ratesRes.data.rates || {};
+          setRates(nextRates);
+          const rateKeys = Object.keys(nextRates);
+          if (rateKeys.length > 0) {
+            setSellCardType(rateKeys[0]);
+          }
           setLiveRates(ratesRes.data.liveRates || {});
           setLiveRatesProvider(ratesRes.data.provider || 'unavailable');
           setCatalogMessage(ratesRes.data.catalogMessage || null);

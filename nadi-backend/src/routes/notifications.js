@@ -182,11 +182,14 @@ router.put('/preferences', auth, async (req, res) => {
     }
     const { data: preferences, error } = await supabase
       .from('notification_preferences')
-      .update({
-        preferences: nextPreferences,
-        updated_at: new Date().toISOString()
-      })
-      .eq('user_id', req.user.id)
+      .upsert(
+        {
+          user_id: req.user.id,
+          preferences: nextPreferences,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'user_id' }
+      )
       .select()
       .maybeSingle();
 

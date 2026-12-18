@@ -111,8 +111,11 @@ app.use(cors({
 // Compression
 app.use(compression());
 
-// Body parsing — webhooks need raw body for signature verification
+// Body parsing — webhooks need raw body for signature verification;
+// base64 file-upload routes need a larger JSON limit than standard API routes
 app.use('/api/v1/webhooks', express.raw({ type: 'application/json', limit: '1mb' }));
+app.use('/api/v1/auth/kyc/upload', express.json({ limit: '8mb' }));
+app.use('/api/v1/giftcards/sell', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());

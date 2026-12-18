@@ -974,9 +974,10 @@ router.post('/giftcards/sales/:id/approve', async (req, res) => {
 
 router.post('/giftcards/sales/:id/reject', async (req, res) => {
   const { data, error } = await supabase.rpc('review_giftcard_sale', {
-    p_card_id:req.params.id, p_actor_id:req.user.id, p_approve:false, p_note:req.body.note || null
+    p_card_id:req.params.id, p_actor_id:req.user.id, p_approve:false, p_note:req.body.note || req.body.reason || null
   });
   if (error || !data?.success) return res.status(400).json({ success:false, message:error?.message || 'Review failed' });
+  void logAdminAction(req, 'giftcard.reject', 'user_giftcards', req.params.id, { note: req.body.note || req.body.reason || null });
   return res.json({ ...data, message:'Gift card review completed' });
 });
 
@@ -1282,9 +1283,20 @@ router.patch('/fuel/orders/:id/status', async (req, res) => {
       return res.json({ ...data, order: data.order, message: 'Order cancelled and funds refunded' });
     }
 
-    const proof = proofUrl ? {
+    let safeProofUrl = null;
+    if (proofUrl) {
+      const { validateSafeAssetRef } = require('../utils/uploadGuard');
+      const proofCheck = validateSafeAssetRef(proofUrl, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!proofCheck.ok) {
+        return res.status(400).json({ success: false, message: proofCheck.message });
+      }
+      safeProofUrl = proofCheck.value;
+    }
+
+    const proof = safeProofUrl ? {
       ...(order.delivery_proof || {}),
-      proofUrl,
+      url: safeProofUrl,
+      proofUrl: safeProofUrl,
       recordedBy: req.user.id,
       recordedAt: new Date().toISOString()
     } : order.delivery_proof;
@@ -1603,6 +1615,25 @@ router.put('/settings', authorize('super_admin'), async (req, res) => {
   } catch (error) {
     logger.error('Update settings error:', error);
     res.status(500).json({ success: false, message: 'Failed to update settings' });
+  }
+});
+
+// @route   POST /api/v1/admin/reconcile-pending
+// @desc    Trigger reconciliation for stale pending gift cards and list pending transactions
+// @access  Super Admin
+router.post('/reconcile-pending', authorize('super_admin'), async (req, res) => {
+  try {
+    const { reconcilePendingTransactions } = require('../services/reconciliation');
+    const minAgeMinutes = Math.max(1, parseInt(req.body?.minAgeMinutes, 10) || 5);
+    const summary = await reconcilePendingTransactions({ minAgeMinutes });
+    void logAdminAction(req, 'transactions.reconcile', 'transactions', 'batch', {
+      giftcardsReconciled: summary.giftcardsReconciled,
+      staleCount: summary.stalePendingTransactions.length
+    });
+    res.json({ success: true, summary });
+  } catch (error) {
+    logger.error('Admin reconcile pending error:', error);
+    res.status(500).json({ success: false, message: 'Failed to reconcile pending transactions' });
   }
 });
 

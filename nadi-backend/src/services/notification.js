@@ -61,7 +61,7 @@ const createNotification = async ({
 
     // Create in-app notification
     if (channels.inApp) {
-      await supabase
+      const { error: insertErr } = await supabase
         .from('notifications')
         .insert({
           user_id: targetUserId,
@@ -73,12 +73,23 @@ const createNotification = async ({
           channels,
           priority
         });
+      if (insertErr) {
+        logger.error('In-app notification insert error:', insertErr);
+      }
     }
 
-    // Send email/SMS notification if configured
-    const prefVal = preferences?.preferences?.[type];
-    const emailPref = prefVal?.email !== false;
-    const smsPref = prefVal?.sms !== false;
+    // Send email/SMS notification if configured (supports both nested and flat preference schemas)
+    const prefsObj = preferences?.preferences || {};
+    const prefVal = prefsObj?.[type];
+    const flatToggle = type === 'transaction' || type === 'wallet'
+      ? prefsObj.transactionAlerts
+      : type === 'security'
+        ? prefsObj.securityAlerts
+        : type === 'promotion' || type === 'marketing'
+          ? prefsObj.promotionalEmails
+          : undefined;
+    const emailPref = prefVal?.email !== false && flatToggle !== false;
+    const smsPref = prefVal?.sms !== false && flatToggle !== false;
 
     if ((channels.email && emailPref) || (channels.sms && smsPref)) {
       const { data: userRecord } = await supabase

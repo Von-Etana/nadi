@@ -621,13 +621,13 @@ const AdminDashboard = () => {
   const handleGiftCardDecision = async (id: string, action: 'approve' | 'reject') => {
     try {
       setActionLoading(true);
-      if (action === 'approve') {
-        await adminApi.approveGiftCardSale(id);
-        toast.success('Gift card sale approved and wallet credited');
-      } else {
-        await adminApi.rejectGiftCardSale(id, adminNote || 'Card could not be verified');
-        toast.success('Gift card sale rejected');
+      const res = action === 'approve'
+        ? await adminApi.approveGiftCardSale(id)
+        : await adminApi.rejectGiftCardSale(id, adminNote || 'Card could not be verified');
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || `Failed to ${action} gift card sale`);
       }
+      toast.success(action === 'approve' ? 'Gift card sale approved and wallet credited' : 'Gift card sale rejected');
       setAdminNote('');
       await loadAdminData();
     } catch (err) {
@@ -651,26 +651,30 @@ const AdminDashboard = () => {
       setActionLoading(true);
       const orderId = String(statusDialog.order.id);
       if (statusDialog.module === 'logistics') {
-        if (nextStatus === 'accepted') {
-          await adminApi.assignShipment(orderId, {
-            assignedTo: assignedTo || user?.email || user?.id || 'admin',
-            note: adminNote || undefined
-          });
-        } else {
-          await adminApi.updateShipmentStatus(orderId, {
-            status: nextStatus,
-            note: adminNote || undefined,
-            proofUrl: proofUrl || undefined
-          });
+        const res = nextStatus === 'accepted'
+          ? await adminApi.assignShipment(orderId, {
+              assignedTo: assignedTo || user?.email || user?.id || 'admin',
+              note: adminNote || undefined
+            })
+          : await adminApi.updateShipmentStatus(orderId, {
+              status: nextStatus,
+              note: adminNote || undefined,
+              proofUrl: proofUrl || undefined
+            });
+        if (res.error || !res.data?.success) {
+          throw new Error(res.error || res.data?.message || 'Failed to update delivery status');
         }
         toast.success('Delivery status updated');
       } else {
-        await adminApi.updateFuelOrderStatus(orderId, {
+        const res = await adminApi.updateFuelOrderStatus(orderId, {
           status: nextStatus,
           note: adminNote || undefined,
           assignedTo: assignedTo || undefined,
           proofUrl: proofUrl || undefined
         });
+        if (res.error || !res.data?.success) {
+          throw new Error(res.error || res.data?.message || 'Failed to update fuel order status');
+        }
         toast.success('Fuel order status updated');
       }
       setStatusDialog({ open: false });
@@ -686,6 +690,9 @@ const AdminDashboard = () => {
     try {
       setActionLoading(true);
       const res = await adminApi.updateSupportTicket(ticket.id, updates);
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to update ticket');
+      }
       setSelectedTicket(res.data?.ticket || null);
       toast.success('Support ticket updated');
       await loadAdminData();
@@ -705,6 +712,9 @@ const AdminDashboard = () => {
         status: 'waiting_customer',
         assignedTo: selectedTicket.assigned_to || user?.email || user?.id
       });
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to send reply');
+      }
       setSelectedTicket(res.data?.ticket || null);
       setSupportReply('');
       toast.success('Reply sent to customer');
@@ -719,7 +729,10 @@ const AdminDashboard = () => {
   const handleUserUpdate = async (row: AdminUser, updates: { isActive?: boolean; kycStatus?: string; role?: string }) => {
     try {
       setActionLoading(true);
-      await adminApi.updateUser(row.id, updates);
+      const res = await adminApi.updateUser(row.id, updates);
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to update user');
+      }
       toast.success('User updated');
       await loadAdminData();
     } catch (err) {
@@ -923,7 +936,10 @@ const AdminDashboard = () => {
   const handleSettingsSave = async () => {
     try {
       setActionLoading(true);
-      await adminApi.updateSettings(settings);
+      const res = await adminApi.updateSettings(settings);
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to save settings. Super admin access may be required.');
+      }
       toast.success('Settings saved');
       await loadAdminData();
     } catch (err) {
@@ -993,11 +1009,14 @@ const AdminDashboard = () => {
   const handleCreateDelivery = async () => {
     try {
       setActionLoading(true);
-      await adminApi.createShipment({
+      const res = await adminApi.createShipment({
         ...deliveryForm,
         userId: deliveryForm.userId === 'none' ? '' : deliveryForm.userId,
         weight: Number(deliveryForm.weight)
       });
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to create delivery request');
+      }
       toast.success('Delivery request created for user');
       setDeliveryForm(initialDeliveryForm);
       setCreateDialog(null);
@@ -1012,11 +1031,14 @@ const AdminDashboard = () => {
   const handleCreateFuel = async () => {
     try {
       setActionLoading(true);
-      await adminApi.createFuelOrder({
+      const res = await adminApi.createFuelOrder({
         ...fuelForm,
         userId: fuelForm.userId === 'none' ? '' : fuelForm.userId,
         quantity: Number(fuelForm.quantity)
       });
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to create fuel/gas request');
+      }
       toast.success('Fuel/gas request created for user');
       setFuelForm(initialFuelForm);
       setCreateDialog(null);
@@ -1031,12 +1053,15 @@ const AdminDashboard = () => {
   const handleCreateGiftCardSale = async () => {
     try {
       setActionLoading(true);
-      await adminApi.createGiftCardSale({
+      const res = await adminApi.createGiftCardSale({
         ...giftCardForm,
         userId: giftCardForm.userId === 'none' ? '' : giftCardForm.userId,
         cardValue: Number(giftCardForm.cardValue),
         rate: Number(giftCardForm.rate) || undefined
       });
+      if (res.error || !res.data?.success) {
+        throw new Error(res.error || res.data?.message || 'Failed to create gift card trade');
+      }
       toast.success('Gift card trade submitted for review');
       setGiftCardForm(initialGiftCardForm);
       setCreateDialog(null);

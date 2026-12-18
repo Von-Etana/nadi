@@ -79,5 +79,22 @@ test('fresh migrations and privileged financial operations', async () => {
     await db.query(`SELECT settle_giftcard_purchase($1,'completed','provider-1','{"cardNumber":"real-code"}')`, [purchase.card.id]);
     await db.query(`SELECT settle_giftcard_purchase($1,'failed','provider-1','{}')`, [purchase.card.id]);
     assert.equal(Number((await db.query(`SELECT naira_balance FROM wallets WHERE user_id=$1`, [uid])).rows[0].naira_balance), 1150, 'completed card cannot later refund');
+
+    // Verify 00018 security hardening: self-transfer, negative amount, frozen wallet
+    await assert.rejects(db.query(`SELECT execute_wallet_transfer($1,$1,50,'s1','r1','self')`, [uid]), /yourself/);
+    await assert.rejects(db.query(`SELECT execute_wallet_debit($1,-10,'neg-ref','purchase','wallet','neg')`, [uid]), /positive finite/);
+    await db.query(`UPDATE wallets SET is_frozen=true WHERE user_id=$1`, [uid]);
+    await assert.rejects(db.query(`SELECT execute_wallet_debit($1,10,'frz-ref','purchase','wallet','frozen')`, [uid]), /frozen/);
+    await db.query(`UPDATE wallets SET is_frozen=false WHERE user_id=$1`, [uid]);
+
+    // Verify 00019 atomic referral bonus claim (idempotent)
+    const uid2 = '22222222-2222-4222-8222-222222222222';
+    await db.query(`INSERT INTO auth.users VALUES ($1,'ref@example.com','{"first_name":"Ref","last_name":"User","phone":"08000000002"}')`, [uid2]);
+    await db.query(`UPDATE users SET referred_by=$1 WHERE id=$2`, [uid, uid2]);
+    const claim1 = (await db.query(`SELECT claim_referral_bonus($1,500,'REF-1') AS result`, [uid2])).rows[0].result;
+    const claim2 = (await db.query(`SELECT claim_referral_bonus($1,500,'REF-2') AS result`, [uid2])).rows[0].result;
+    assert.equal(claim1.claimed, true);
+    assert.equal(claim2.claimed, false);
+    assert.equal(Number((await db.query(`SELECT naira_balance FROM wallets WHERE user_id=$1`, [uid])).rows[0].naira_balance), 1650);
   } finally { await db.close(); }
 });

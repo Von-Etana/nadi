@@ -92,6 +92,8 @@ async function getResolvedMarketRates(cryptoSettings = {}) {
   };
 }
 
+const MAX_CRYPTO_TRADE_NGN = Number(process.env.MAX_CRYPTO_TRADE_NGN) || 5000000;
+
 async function getTradeRates() {
   const rates = await quidaxService.getExecutableRates();
   if (!['btc', 'eth', 'usdt'].every(symbol => Number.isFinite(rates[symbol]?.ask) && rates[symbol].ask > 0 && Number.isFinite(rates[symbol]?.bid) && rates[symbol].bid > 0)) {
@@ -233,10 +235,13 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       // 3. Fetch/generate deposit address from Quidax
       addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol);
     } catch (quidaxErr) {
-      logger.warn(`Quidax address generation unavailable for ${symbol}:`, quidaxErr.message);
-      return res.status(503).json({ success: false, message: quidaxErr.message === 'QUIDAX_API_KEY is not configured'
-        ? 'Crypto deposits are unavailable because the provider is not configured.'
-        : 'Deposit address is temporarily unavailable. Please try again later.' });
+      logger.warn(`Crypto address generation unavailable for ${symbol}:`, quidaxErr.response?.data || quidaxErr.message);
+      return res.status(503).json({
+        success: false,
+        message: (quidaxErr.message === 'CRYPTO_PROVIDER_NOT_CONFIGURED' || quidaxErr.message === 'QUIDAX_API_KEY is not configured')
+          ? 'Crypto wallet generation is temporarily unavailable. Please contact support.'
+          : 'Deposit address is temporarily unavailable. Please try again shortly.'
+      });
     }
 
     // Cache valid address to DB preferences
@@ -283,7 +288,7 @@ router.get('/wallet/:asset', auth, async (req, res) => {
     logger.error('Get wallet address error:', error);
     res.status(500).json({
       success: false,
-      message: error.response?.data?.message || error.message || 'Failed to get wallet address'
+      message: 'Failed to generate wallet address. Please try again later.'
     });
   }
 });
@@ -312,6 +317,13 @@ router.post('/buy', auth, [
       });
     }
     const symbol = crypto.toLowerCase();
+
+    if (Number(amount) > MAX_CRYPTO_TRADE_NGN) {
+      return res.status(400).json({
+        success: false,
+        message: `Single trade limit is ₦${MAX_CRYPTO_TRADE_NGN.toLocaleString()}. Split larger orders or contact support.`
+      });
+    }
 
     // 1. Fetch current price to calculate coin quantity with buy margin
     const cryptoSettings = await getCryptoSettings();
@@ -401,6 +413,12 @@ router.post('/sell', auth, [
     if (!Number.isFinite(sellMargin) || sellMargin <= -100 || sellMargin > 0) throw new Error('Invalid sell margin');
     const effectiveSellPrice = basePrice * (1 + sellMargin / 100);
     const nairaCredit = amount * effectiveSellPrice;
+    if (nairaCredit > MAX_CRYPTO_TRADE_NGN) {
+      return res.status(400).json({
+        success: false,
+        message: `Single trade limit is ₦${MAX_CRYPTO_TRADE_NGN.toLocaleString()}. Split larger orders or contact support.`
+      });
+    }
     const reference = `CRY-SEL-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // 2. Call atomic DB stored procedure

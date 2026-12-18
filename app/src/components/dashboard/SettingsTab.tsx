@@ -20,7 +20,7 @@ interface SettingsTabProps {
 }
 
 export const SettingsTab = ({ user }: SettingsTabProps) => {
-  const { updateUser } = useAuth();
+  const { updateUser, logout } = useAuth();
   // Profile settings
   const [firstName, setFirstName] = useState(user?.firstName || '');
   const [lastName, setLastName] = useState(user?.lastName || '');
@@ -162,10 +162,16 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
       });
 
       if (res.data && res.data.success) {
-        setPasswordSuccess('Password successfully updated!');
+        setPasswordSuccess('Password updated! Redirecting to sign in...');
         setCurrentPassword('');
         setNewPassword('');
         setConfirmPassword('');
+        toast.success('Password updated. Please sign in with your new password.');
+        setTimeout(() => {
+          void logout().finally(() => {
+            window.location.href = '/login';
+          });
+        }, 1200);
       } else {
         setPasswordError(res.error || 'Failed to change password.');
       }
@@ -178,6 +184,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
   };
 
   const handleTogglePreference = async (key: keyof typeof preferences) => {
+    const previous = preferences;
     const updated = {
       ...preferences,
       [key]: !preferences[key]
@@ -185,9 +192,13 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
     setPreferences(updated);
 
     try {
-      await notificationsApi.updatePreferences(updated);
+      const res = await notificationsApi.updatePreferences(updated);
+      if (res.error || !res.data?.success) {
+        setPreferences(previous);
+      }
     } catch (err) {
       console.error('Failed to sync notification updates:', err);
+      setPreferences(previous);
     }
   };
 
@@ -445,7 +456,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                   <label className="text-xs font-semibold text-[#1a1a1a]">New Password</label>
                   <Input
                     type="password"
-                    placeholder="Min 6 chars"
+                    placeholder="Min 8 chars"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="h-12 rounded-xl border-[#e2e2e2]"

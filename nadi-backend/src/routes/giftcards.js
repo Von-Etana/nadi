@@ -135,8 +135,8 @@ router.get('/rates', auth, async (req, res) => {
       provider = 'reloadly';
     } catch (providerError) {
       logger.warn('Gift card live product rates unavailable:', providerError.message);
-      catalogMessage = providerError.message === 'Reloadly credentials are not configured'
-        ? 'Gift card purchases are unavailable because Reloadly credentials are not configured.'
+      catalogMessage = providerError.message === 'Service is temporarily unavailable'
+        ? 'Gift card purchases are temporarily unavailable. Please try again later.'
         : 'Live gift card catalog is unavailable. Please try again later.';
     }
 
@@ -228,7 +228,12 @@ router.post('/sell', auth, [
     }
     const amountNum = Number(amount);
     const settings = await getGiftcardSettings();
-    const rate = getRate(settings.rates, cardType, currency);
+    let rate;
+    try {
+      rate = getRate(settings.rates, cardType, currency);
+    } catch (rateErr) {
+      return res.status(400).json({ success: false, message: rateErr.message || 'Sell rate not configured for this gift card.' });
+    }
     const payoutNaira = amountNum * rate;
     const reference = `GFT-SEL-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 

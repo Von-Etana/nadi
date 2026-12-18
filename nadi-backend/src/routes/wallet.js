@@ -8,6 +8,10 @@ const supabase = require('../utils/supabase');
 const { auth } = require('../middleware/auth');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
+const { verifyUserTransactionPin } = require('../utils/pinGuard');
+
+// Per-user in-flight deduplication for virtual account creation
+const pendingVirtualAccountCreations = new Map();
 
 // Flutterwave config
 const FLUTTERWAVE_SECRET = process.env.FLUTTERWAVE_SECRET_KEY;
@@ -77,59 +81,100 @@ router.get('/virtual-account', auth, async (req, res) => {
     }
 
     if (!req.user.bvn_verified || !/^\d{11}$/.test(req.user.bvn_number || '')) {
-      return res.status(400).json({ success: false, message: 'Verify your BVN before creating a bank account.' });
+      return res.status(400).json({
+        success: false,
+        code: 'BVN_REQUIRED',
+        message: 'Verify your BVN in Settings before generating a dedicated bank account.'
+      });
     }
-    // 2. Generate account if missing
-    let virtualAccount = null;
-    const ref = `VA-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
-    if (FLUTTERWAVE_SECRET) {
-      try {
-        const flwRes = await axios.post(
-          `${FLUTTERWAVE_BASE_URL}/virtual-account-numbers`,
-          {
-            email: req.user.email,
-            is_permanent: true,
-            bvn: req.user.bvn_number,
-            tx_ref: ref,
-            phonenumber: req.user.phone,
-            firstname: req.user.first_name,
-            lastname: req.user.last_name,
-            narration: `Nadi Digital - ${req.user.first_name} ${req.user.last_name}`
-          },
-          {
-            headers: {
-              Authorization: `Bearer ${FLUTTERWAVE_SECRET}`,
-              'Content-Type': 'application/json'
-            },
-            timeout: 10000
-          }
-        );
-
-        if (flwRes.data?.status === 'success' && flwRes.data?.data) {
-          const d = flwRes.data.data;
-          virtualAccount = {
-            bankName: d.bank_name || 'Wema Bank',
-            accountNumber: d.account_number,
-            accountName: d.account_name || `Nadi - ${req.user.first_name} ${req.user.last_name}`,
-            provider: 'flutterwave',
-            reference: ref,
-            flwRef: d.flw_ref,
-            createdAt: new Date().toISOString()
-          };
-        }
-      } catch (flwErr) {
-        logger.warn('Flutterwave virtual account generation warning:', flwErr.response?.data || flwErr.message);
+    // Coalesce concurrent generation requests for the same user
+    if (pendingVirtualAccountCreations.has(req.user.id)) {
+      const existingResult = await pendingVirtualAccountCreations.get(req.user.id);
+      if (existingResult?.accountNumber) {
+        return res.json({
+          success: true,
+          virtualAccount: existingResult,
+          message: 'Virtual account generated successfully'
+        });
       }
+      return res.status(503).json({
+        success: false,
+        code: 'PROVIDER_UNAVAILABLE',
+        message: 'Dedicated bank account generation is temporarily unavailable. Please try again later or fund via Debit Card.'
+      });
+    }
+
+    const createPromise = (async () => {
+      let created = null;
+      const ref = `VA-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+      if (FLUTTERWAVE_SECRET && !FLUTTERWAVE_SECRET.startsWith('your_')) {
+        try {
+          const flwRes = await axios.post(
+            `${FLUTTERWAVE_BASE_URL}/virtual-account-numbers`,
+            {
+              email: req.user.email,
+              is_permanent: true,
+              bvn: req.user.bvn_number,
+              tx_ref: ref,
+              phonenumber: String(req.user.phone || '').replace(/\s+/g, ''),
+              firstname: req.user.first_name,
+              lastname: req.user.last_name,
+              narration: `Nadi Digital - ${req.user.first_name} ${req.user.last_name}`
+            },
+            {
+              headers: {
+                Authorization: `Bearer ${FLUTTERWAVE_SECRET}`,
+                'Content-Type': 'application/json'
+              },
+              timeout: 15000
+            }
+          );
+
+          if (flwRes.data?.status === 'success' && flwRes.data?.data) {
+            const d = flwRes.data.data;
+            created = {
+              bankName: d.bank_name || 'Wema Bank',
+              accountNumber: d.account_number,
+              accountName: d.account_name || `Nadi - ${req.user.first_name} ${req.user.last_name}`,
+              provider: 'flutterwave',
+              reference: ref,
+              flwRef: d.flw_ref,
+              createdAt: new Date().toISOString()
+            };
+          } else {
+            logger.warn('Virtual account creation returned non-success response:', flwRes.data);
+          }
+        } catch (flwErr) {
+          logger.warn('Virtual account generation warning:', flwErr.response?.data || flwErr.message);
+        }
+      }
+
+      if (created?.accountNumber) {
+        const { error: saveError } = await supabase.from('wallets')
+          .update({ virtual_account: created, updated_at: new Date().toISOString() })
+          .eq('user_id', req.user.id);
+        if (saveError) throw saveError;
+      }
+      return created;
+    })();
+
+    pendingVirtualAccountCreations.set(req.user.id, createPromise);
+    let virtualAccount = null;
+    try {
+      virtualAccount = await createPromise;
+    } finally {
+      pendingVirtualAccountCreations.delete(req.user.id);
     }
 
     if (!virtualAccount?.accountNumber) {
-      return res.status(503).json({ success: false, message: 'Bank account creation is unavailable. Please try again later.' });
+      return res.status(503).json({
+        success: false,
+        code: 'PROVIDER_UNAVAILABLE',
+        message: 'Dedicated bank account generation is temporarily unavailable. Please try again later or fund via Debit Card.'
+      });
     }
-    const { error: saveError } = await supabase.from('wallets')
-      .update({ virtual_account: virtualAccount, updated_at: new Date().toISOString() })
-      .eq('user_id', req.user.id);
-    if (saveError) throw saveError;
 
     res.json({
       success: true,
@@ -203,7 +248,7 @@ router.get('/transactions', auth, async (req, res) => {
 router.post('/fund', auth, [
   body('amount').isFloat({ min: 100 }).withMessage('Minimum amount is ₦100'),
   body('method').isIn(['card', 'bank_transfer', 'ussd']).withMessage('Invalid payment method'),
-  body('provider').optional().equals('flutterwave').withMessage('Flutterwave is the only supported payment provider')
+  body('provider').optional().equals('flutterwave').withMessage('Unsupported payment provider')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -246,7 +291,7 @@ router.post('/fund', auth, [
 
     res.json({
       success: true,
-      message: 'Flutterwave payment initialized',
+      message: 'Payment initialized',
       transaction: {
         id: transaction.id,
         reference: transaction.reference,
@@ -301,27 +346,19 @@ router.post('/transfer', auth, [
       });
     }
 
-    // Verify transaction PIN (bcrypt stored in users table)
-    const { data: userProfile, error: profileErr } = await supabase
-      .from('users')
-      .select('transaction_pin, first_name, last_name')
-      .eq('id', req.user.id)
-      .single();
-
-    if (profileErr || !userProfile || !userProfile.transaction_pin) {
-      return res.status(400).json({
+    // Verify transaction PIN with brute-force lockout protection
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
         success: false,
-        message: 'Please set up a transaction PIN in settings before making transfers'
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
       });
     }
-
-    const isPinValid = await bcrypt.compare(transactionPin, userProfile.transaction_pin);
-    if (!isPinValid) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid transaction PIN'
-      });
-    }
+    const userProfile = {
+      first_name: req.user.first_name || 'Nadi',
+      last_name: req.user.last_name || 'User'
+    };
 
     // Find sender's wallet
     const { data: senderWallet, error: walletErr } = await supabase
@@ -349,24 +386,27 @@ router.post('/transfer', auth, [
 
     // Find recipient (by email, phone, or virtual account number)
     let recipientUser = null;
-    if (recipient.includes('@')) {
-      const { data } = await supabase.from('users').select('id, first_name, last_name, email').eq('email', recipient.trim().toLowerCase()).maybeSingle();
-      recipientUser = data;
-    } else if (recipient.startsWith('+') || /^\d+$/.test(recipient)) {
-      const cleanPhone = recipient.trim();
-      const { data } = await supabase.from('users').select('id, first_name, last_name, email').eq('phone', cleanPhone).maybeSingle();
+    const trimmedRecipient = recipient.trim();
+    if (trimmedRecipient.includes('@')) {
+      const { data } = await supabase.from('users').select('id, first_name, last_name, email').eq('email', trimmedRecipient.toLowerCase()).maybeSingle();
       recipientUser = data;
     } else {
-      // JSONB query matching virtual account number
-      const { data: recipientWallet } = await supabase
-        .from('wallets')
-        .select('user_id')
-        .eq('virtual_account->>accountNumber', recipient.trim())
-        .maybeSingle();
-
-      if (recipientWallet) {
-        const { data } = await supabase.from('users').select('id, first_name, last_name, email').eq('id', recipientWallet.user_id).single();
+      if (trimmedRecipient.startsWith('+') || /^\d+$/.test(trimmedRecipient)) {
+        const { data } = await supabase.from('users').select('id, first_name, last_name, email').eq('phone', trimmedRecipient).maybeSingle();
         recipientUser = data;
+      }
+      if (!recipientUser) {
+        // Fallback to virtual account number lookup (10-digit account numbers are also numeric)
+        const { data: recipientWallet } = await supabase
+          .from('wallets')
+          .select('user_id')
+          .eq('virtual_account->>accountNumber', trimmedRecipient)
+          .maybeSingle();
+
+        if (recipientWallet) {
+          const { data } = await supabase.from('users').select('id, first_name, last_name, email').eq('id', recipientWallet.user_id).single();
+          recipientUser = data;
+        }
       }
     }
 
@@ -471,25 +511,13 @@ router.post('/withdraw', auth, [
       return res.status(503).json({ success: false, message: 'Bank withdrawals are temporarily unavailable.' });
     }
 
-    // Verify PIN
-    const { data: userProfile, error: profileErr } = await supabase
-      .from('users')
-      .select('transaction_pin')
-      .eq('id', req.user.id)
-      .single();
-
-    if (profileErr || !userProfile || !userProfile.transaction_pin) {
-      return res.status(400).json({
+    // Verify PIN with brute-force lockout protection
+    const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
         success: false,
-        message: 'Please set up a transaction PIN first'
-      });
-    }
-
-    const isPinValid = await bcrypt.compare(transactionPin, userProfile.transaction_pin);
-    if (!isPinValid) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid transaction PIN'
+        ...(pinCheck.requiresPinSetup ? { requiresPinSetup: true } : {}),
+        message: pinCheck.message
       });
     }
 

@@ -106,7 +106,7 @@ describe('Wallet Router Test Suite', () => {
       expect(axios.post).not.toHaveBeenCalled();
       expect(res.json).toHaveBeenCalledWith({
         success: true,
-        message: 'Flutterwave payment initialized',
+        message: 'Payment initialized',
         transaction: {
           id: 'fund-tx-123',
           reference: 'FND-123456-ABCDEF',
@@ -252,7 +252,8 @@ describe('Wallet Router Test Suite', () => {
       supabase.from = jest.fn(() => ({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            single: mockSingle
+            single: mockSingle,
+            maybeSingle: mockSingle
           }))
         })),
         update: jest.fn(() => ({
@@ -297,7 +298,8 @@ describe('Wallet Router Test Suite', () => {
       supabase.from = jest.fn(() => ({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
+            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } }),
+            maybeSingle: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
           }))
         }))
       }));
@@ -327,7 +329,8 @@ describe('Wallet Router Test Suite', () => {
       supabase.from = jest.fn(() => ({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
+            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } }),
+            maybeSingle: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
           }))
         }))
       }));
@@ -371,7 +374,8 @@ describe('Wallet Router Test Suite', () => {
       supabase.from = jest.fn(() => ({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
+            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } }),
+            maybeSingle: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
           }))
         }))
       }));
@@ -409,7 +413,8 @@ describe('Wallet Router Test Suite', () => {
       supabase.from = jest.fn(() => ({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
+            single: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } }),
+            maybeSingle: jest.fn().mockResolvedValue({ data: { transaction_pin: 'hashedPin' } })
           }))
         }))
       }));

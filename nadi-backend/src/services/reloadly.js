@@ -33,7 +33,7 @@ async function getAccessToken(audienceType) {
   }
 
   if (!CLIENT_SECRET || !CLIENT_ID) {
-    throw new Error('Reloadly credentials are not configured');
+    throw new Error('Service is temporarily unavailable');
   }
 
   const audienceMap = {
@@ -71,7 +71,7 @@ async function getAccessToken(audienceType) {
     return token;
   } catch (error) {
     logger.error(`Failed to retrieve Reloadly access token for ${audienceType}:`, error.response?.data || error.message);
-    throw new Error('Reloadly authentication failed');
+    throw new Error('Service authentication failed. Please try again later.');
   }
 }
 
@@ -92,7 +92,7 @@ async function getGiftCardProducts(countryCode = 'NG') {
     return response.data.content || response.data;
   } catch (error) {
     logger.error('Reloadly Gift Card Products Error:', error.response?.data || error.message);
-    throw new Error(error.message === 'Reloadly credentials are not configured' ? error.message : 'Failed to retrieve gift card products');
+    throw new Error(error.message === 'Service is temporarily unavailable' ? error.message : 'Failed to retrieve gift card products');
   }
 }
 
@@ -153,7 +153,9 @@ async function sendTopup({ operatorId, amount, phoneNumber, customIdentifier }) 
     return response.data;
   } catch (error) {
     logger.error('Reloadly Topup Error:', error.response?.data || error.message);
-    throw new Error(error.response?.data?.message || 'Topup processing failed');
+    const failure = new Error(error.response?.data?.message || 'Topup processing failed');
+    failure.response = error.response;
+    throw failure;
   }
 }
 
@@ -232,7 +234,9 @@ async function payBill({ billerId, amount, accountNumber, referenceId }) {
     return response.data;
   } catch (error) {
     logger.error('Reloadly Bill Payment Error:', error.response?.data || error.message);
-    throw new Error(error.response?.data?.message || 'Bill payment failed');
+    const failure = new Error(error.response?.data?.message || 'Bill payment failed');
+    failure.response = error.response;
+    throw failure;
   }
 }
 

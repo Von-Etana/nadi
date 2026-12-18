@@ -234,8 +234,8 @@ router.get('/faqs', async (req, res) => {
   try {
     const faqs = [
       { id: 1, category: 'account', question: 'How do I create an account?', answer: 'Click Sign Up on the homepage and fill in your details.' },
-      { id: 2, category: 'payment', question: 'How do I fund my wallet?', answer: 'Go to My Wallet and select Add Money. Choose Flutterwave checkout.' },
-      { id: 3, category: 'payment', question: 'What payment methods are supported?', answer: 'Wallet funding is handled through Flutterwave. Product purchases can use wallet balance and supported crypto where enabled.' },
+      { id: 2, category: 'payment', question: 'How do I fund my wallet?', answer: 'Go to My Wallet and select Fund Wallet. Choose Debit Card, Bank Transfer, or USSD.' },
+      { id: 3, category: 'payment', question: 'What payment methods are supported?', answer: 'Wallet funding supports Debit Cards, dedicated Nigerian bank transfers, and USSD. Product purchases can use wallet balance and supported crypto where enabled.' },
       { id: 4, category: 'transaction', question: 'How long do transfers take?', answer: 'Wallet-to-wallet transfers are instant. Manual services show their latest status in your dashboard.' },
       { id: 5, category: 'security', question: 'How is my account secured?', answer: 'We use encrypted sessions, 2FA, and transaction PINs to protect your account.' }
     ];
@@ -257,7 +257,7 @@ router.get('/faqs/search', async (req, res) => {
     const needle = String(q).toLowerCase();
     const faqs = [
       { id: 1, category: 'account', question: 'How do I create an account?', answer: 'Click Sign Up on the homepage and fill in your details.' },
-      { id: 2, category: 'payment', question: 'How do I fund my wallet?', answer: 'Go to My Wallet and select Add Money. Choose Flutterwave checkout.' },
+      { id: 2, category: 'payment', question: 'How do I fund my wallet?', answer: 'Go to My Wallet and select Fund Wallet. Choose Debit Card, Bank Transfer, or USSD.' },
       { id: 3, category: 'security', question: 'How do I enable 2FA?', answer: 'Open Settings, use Security, then follow the 2FA setup flow.' }
     ].filter((faq) => `${faq.category} ${faq.question} ${faq.answer}`.toLowerCase().includes(needle));
 

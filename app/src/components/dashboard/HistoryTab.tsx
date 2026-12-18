@@ -25,9 +25,19 @@ import {
 import { walletApi } from '@/services/api';
 import { paymentService } from '@/services/payment';
 
-export const HistoryTab = () => {
+interface HistoryTabProps {
+  initialSearch?: string;
+}
+
+export const HistoryTab = ({ initialSearch = '' }: HistoryTabProps) => {
   const [filter, setFilter] = useState<'all' | 'sent' | 'received' | 'bills' | 'giftcards' | 'crypto'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+    }
+  }, [initialSearch]);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

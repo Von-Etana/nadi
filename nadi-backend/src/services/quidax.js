@@ -20,8 +20,8 @@ class QuidaxService {
   }
 
   ensureConfigured() {
-    if (!this.apiKey) {
-      throw new Error('QUIDAX_API_KEY is not configured');
+    if (!this.apiKey || this.apiKey.startsWith('your_')) {
+      throw new Error('CRYPTO_PROVIDER_NOT_CONFIGURED');
     }
   }
 
@@ -29,16 +29,20 @@ class QuidaxService {
     this.ensureConfigured();
     const symbols = ['btc', 'eth', 'usdt'];
     const books = await Promise.all(symbols.map(symbol => this.client.get(`/markets/${symbol}ngn/order_book`, {
-      params: { ask_limit: 1, bids_limit: 1 }
+      params: { ask_limit: 5, bids_limit: 5 }
     })));
     return Object.fromEntries(books.map((response, index) => {
       const book = this.normalizeApiData(response);
-      const ask = Number(book?.asks?.[0]?.price ?? book?.asks?.[0]?.[0]);
-      const bid = Number(book?.bids?.[0]?.price ?? book?.bids?.[0]?.[0]);
+      const asks = Array.isArray(book?.asks) ? book.asks : [];
+      const bids = Array.isArray(book?.bids) ? book.bids : [];
+      const ask = Number(asks[0]?.price ?? asks[0]?.[0]);
+      const bid = Number(bids[0]?.price ?? bids[0]?.[0]);
+      const askDepth = asks.reduce((sum, entry) => sum + (Number(entry?.volume ?? entry?.[1]) || 0), 0);
+      const bidDepth = bids.reduce((sum, entry) => sum + (Number(entry?.volume ?? entry?.[1]) || 0), 0);
       if (!Number.isFinite(ask) || ask <= 0 || !Number.isFinite(bid) || bid <= 0) {
-        throw new Error(`Quidax order book unavailable for ${symbols[index]}`);
+        throw new Error(`Market order book unavailable for ${symbols[index].toUpperCase()}`);
       }
-      return [symbols[index], { ask, bid }];
+      return [symbols[index], { ask, bid, askDepth, bidDepth }];
     }));
   }
 
@@ -104,7 +108,7 @@ class QuidaxService {
           logger.info(`Sub-user already exists in Quidax for email: ${email}. Querying list...`);
           const listResponse = await this.client.get('/users');
           const matchingSubuser = (listResponse.data?.data || []).find(
-            s => s.email.toLowerCase() === email.toLowerCase()
+            s => typeof s?.email === 'string' && s.email.toLowerCase() === email.toLowerCase()
           );
           if (matchingSubuser) {
             quidaxUserId = matchingSubuser.id;
@@ -188,25 +192,51 @@ class QuidaxService {
       logger.warn(`Failed to list addresses for sub-user ${quidaxUserId} on ${coin}: ${err.message}`);
     }
 
-    // Generate new deposit address
+    // Generate new deposit address (pass TRC20 network explicitly for USDT)
     logger.info(`Generating new ${coin} deposit address for sub-user ${quidaxUserId}`);
-    const generateRes = await this.client.post(`/users/${quidaxUserId}/wallets/${coin}/addresses`);
+    const generateRes = await this.client.post(
+      `/users/${quidaxUserId}/wallets/${coin}/addresses`,
+      undefined,
+      coin === 'usdt' ? { params: { network: 'trc20' } } : undefined
+    );
     const generated = this.normalizeApiData(generateRes);
-    const generatedAddress = this.extractAddress(generated);
-    
+    let generatedAddress = this.extractAddress(generated);
+    let resolvedNetwork = generated?.network || generated?.currency || coin;
+    let resolvedAddressId = generated?.id || null;
+
+    // Provider generates addresses asynchronously — poll briefly so the user gets an address immediately when possible
+    if (generateRes.data?.status === 'success' && !generatedAddress) {
+      for (const delayMs of [1500, 2000, 2500]) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        try {
+          const pollRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/address`);
+          const polled = this.normalizeApiData(pollRes);
+          const polledAddr = this.extractAddress(polled);
+          if (polledAddr) {
+            generatedAddress = polledAddr;
+            resolvedNetwork = polled?.network || resolvedNetwork;
+            resolvedAddressId = polled?.id || resolvedAddressId;
+            break;
+          }
+        } catch {
+          // Continue polling
+        }
+      }
+    }
+
     if (generateRes.data?.status === 'success') {
       return {
         address: generatedAddress,
-        network: generated?.network || generated?.currency || coin,
+        network: resolvedNetwork,
         status: generatedAddress ? 'active' : 'pending',
-        providerAddressId: generated?.id || null,
+        providerAddressId: resolvedAddressId,
         providerResponse: generated,
         message: generatedAddress
           ? 'Wallet address generated successfully'
-          : 'Wallet address generation has started. Please try again shortly.'
+          : 'Wallet address generation has started. Please wait a moment while we finalize it.'
       };
     } else {
-      throw new Error('Address generation failed on payment gateway');
+      throw new Error('Address generation failed. Please try again.');
     }
   }
 

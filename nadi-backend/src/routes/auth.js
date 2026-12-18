@@ -476,8 +476,15 @@ router.put('/profile', auth, async (req, res) => {
     const updates = {};
     
     // Explicitly validate fields to prevent prototype pollution / injection (Issue M-1)
-    if (req.body.firstName) updates.first_name = req.body.firstName;
-    if (req.body.lastName) updates.last_name = req.body.lastName;
+    if (req.body.firstName) updates.first_name = String(req.body.firstName).trim();
+    if (req.body.lastName) updates.last_name = String(req.body.lastName).trim();
+    if (req.body.phone !== undefined) {
+      const cleanPhone = String(req.body.phone).trim();
+      if (cleanPhone && !/^\+?[0-9]{7,15}$/.test(cleanPhone)) {
+        return res.status(400).json({ success: false, message: 'Invalid phone number format' });
+      }
+      updates.phone = cleanPhone;
+    }
     if (req.body.dateOfBirth) updates.date_of_birth = req.body.dateOfBirth;
     
     if (req.body.address) {
@@ -516,6 +523,7 @@ router.put('/profile', auth, async (req, res) => {
         id: user.id,
         firstName: user.first_name,
         lastName: user.last_name,
+        phone: user.phone,
         preferences: user.preferences
       }
     });
@@ -746,7 +754,7 @@ router.post('/transaction-pin/reset-request', auth, async (req, res) => {
       }));
     }
     const results = await Promise.allSettled(delivery);
-    if (!results.some(result => result.status === 'fulfilled' && result.value !== false)) {
+    if (!results.some(result => result.status === 'fulfilled' && result.value !== false && result.value?.success !== false)) {
       return res.status(503).json({ success: false, message: 'Could not deliver the reset code. Please try again later.' });
     }
     res.json({ success: true, message: 'Reset code sent to a registered contact method' });

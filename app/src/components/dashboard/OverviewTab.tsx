@@ -13,7 +13,7 @@ import {
   Clock,
   Plus
 } from 'lucide-react';
-import { walletApi } from '@/services/api';
+import { walletApi, cryptoApi } from '@/services/api';
 import { paymentService } from '@/services/payment';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
@@ -39,13 +39,18 @@ export const OverviewTab = ({
     crypto: []
   });
   const [recentTransactions, setRecentTransactions] = useState<any[]>([]);
+  const [btcNgnPrice, setBtcNgnPrice] = useState<number | null>(null);
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         setLoading(true);
-        // Fetch Balance
-        const balRes = await walletApi.getBalance();
+        const [balRes, txRes, priceRes] = await Promise.all([
+          walletApi.getBalance(),
+          walletApi.getTransactions({ limit: 4 }),
+          cryptoApi.getPrices().catch(() => ({ data: null }))
+        ]);
+
         if (balRes.data && balRes.data.success) {
           setBalanceData({
             naira: balRes.data.balance.naira.balance || 0,
@@ -54,10 +59,13 @@ export const OverviewTab = ({
           });
         }
 
-        // Fetch Recent Transactions
-        const txRes = await walletApi.getTransactions({ limit: 4 });
         if (txRes.data && txRes.data.success) {
           setRecentTransactions(txRes.data.transactions || []);
+        }
+
+        const liveBtc = Number(priceRes?.data?.prices?.BTC?.ngn);
+        if (Number.isFinite(liveBtc) && liveBtc > 0) {
+          setBtcNgnPrice(liveBtc);
         }
       } catch (err) {
         console.error('Failed to load dashboard overview data:', err);
@@ -171,7 +179,9 @@ export const OverviewTab = ({
               )}
             </h2>
             <p className="text-white/60 text-sm mt-1">
-              ≈ ₦{((getBtcBalance() * 98500000) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {btcNgnPrice !== null
+                ? `≈ ₦${((getBtcBalance() * btcNgnPrice) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : 'Live rate loading...'}
             </p>
             <div className="flex gap-3 mt-6">
               <button 

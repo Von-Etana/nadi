@@ -212,21 +212,28 @@ const Dashboard = () => {
         </div>
       </aside>
 
-      {/* Mobile Navigation Bar */}
+      {/* Mobile Navigation Bar (horizontally scrollable so all tabs + Logout are accessible) */}
       <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-[#e2e2e2] z-50 px-2 py-2 shadow-lg">
-        <div className="flex justify-around">
-          {sidebarItems.slice(0, 5).map((item) => (
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {sidebarItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id as TabType)}
-              className={`flex flex-col items-center gap-1 p-2 rounded-lg transition-colors ${
-                activeTab === item.id ? 'text-[#ea580c]' : 'text-[#999]'
+              className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-lg shrink-0 transition-colors ${
+                activeTab === item.id ? 'text-[#ea580c] bg-orange-50' : 'text-[#999]'
               }`}
             >
               <item.icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium">{item.label}</span>
+              <span className="text-[10px] font-medium whitespace-nowrap">{item.label}</span>
             </button>
           ))}
+          <button
+            onClick={() => { logout(); navigate('/'); }}
+            className="flex flex-col items-center gap-1 px-3 py-1.5 rounded-lg shrink-0 text-red-500 hover:bg-red-50 transition-colors"
+          >
+            <LogOut className="w-5 h-5" />
+            <span className="text-[10px] font-medium whitespace-nowrap">Logout</span>
+          </button>
         </div>
       </div>
 
@@ -401,21 +408,20 @@ const Dashboard = () => {
           )}
           {activeTab === 'wallet' && (
             <WalletTab 
-              key={`wallet-${realtimeTick}`}
               balance={defaultBalance} 
               showBalance={showBalance}
               setShowBalance={setShowBalance}
             />
           )}
-          {activeTab === 'delivery' && <DeliveryTab key={`delivery-${realtimeTick}`} />}
-          {activeTab === 'utilities' && <UtilitiesTab key={`utilities-${realtimeTick}`} />}
-          {activeTab === 'giftcards' && <GiftCardsTab key={`giftcards-${realtimeTick}`} />}
+          {activeTab === 'delivery' && <DeliveryTab />}
+          {activeTab === 'utilities' && <UtilitiesTab />}
+          {activeTab === 'giftcards' && <GiftCardsTab />}
           {activeTab === 'crypto' && (
-            <CryptoTab key={`crypto-${realtimeTick}`} cryptoBalance={defaultCryptoBalance} />
+            <CryptoTab cryptoBalance={defaultCryptoBalance} />
           )}
-          {activeTab === 'fuel' && <FuelTab key={`fuel-${realtimeTick}`} />}
-          {activeTab === 'history' && <HistoryTab key={`history-${realtimeTick}`} />}
-          {activeTab === 'settings' && <SettingsTab key={`settings-${realtimeTick}`} user={user} />}
+          {activeTab === 'fuel' && <FuelTab />}
+          {activeTab === 'history' && <HistoryTab key={`history-${realtimeTick}`} initialSearch={searchQuery} />}
+          {activeTab === 'settings' && <SettingsTab user={user} />}
         </div>
       </main>
 

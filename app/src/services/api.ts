@@ -266,15 +266,6 @@ export const walletApi = {
     return httpClient.post('/wallet/verify-account', data);
   },
 
-  async addCard(data: {
-    cardNumber: string;
-    expiryMonth: string;
-    expiryYear: string;
-    cvv: string;
-  }) {
-    return httpClient.post('/wallet/cards', data);
-  },
-
   async getCards() {
     return httpClient.get('/wallet/cards');
   },
@@ -680,7 +671,7 @@ export const adminApi = {
   },
 
   async rejectGiftCardSale(id: string, reason?: string) {
-    return httpClient.post(`/admin/giftcards/sales/${id}/reject`, { reason });
+    return httpClient.post(`/admin/giftcards/sales/${id}/reject`, { note: reason, reason });
   },
 
   async getOperationOrders() {
@@ -740,7 +731,7 @@ export const adminApi = {
     return httpClient.patch(`/logistics/shipments/${id}/status`, {
       status: data.status,
       notes: data.note,
-      proof: data.proofUrl ? { proofUrl: data.proofUrl } : undefined
+      proof: data.proofUrl || undefined
     });
   },
 

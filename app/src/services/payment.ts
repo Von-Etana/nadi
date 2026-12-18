@@ -59,7 +59,7 @@ export class FlutterwaveService {
       script.id = 'flutterwave-script';
       script.src = 'https://checkout.flutterwave.com/v3.js';
       script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to load Flutterwave script'));
+      script.onerror = () => reject(new Error('Failed to load payment checkout'));
       document.head.appendChild(script);
     });
   }
@@ -80,7 +80,7 @@ export class FlutterwaveService {
 
     const FlutterwaveCheckout = window.FlutterwaveCheckout;
     if (!FlutterwaveCheckout) {
-      throw new Error('Flutterwave script not loaded');
+      throw new Error('Payment checkout is not ready');
     }
 
     FlutterwaveCheckout({

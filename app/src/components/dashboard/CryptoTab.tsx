@@ -160,6 +160,29 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
     fetchWalletAddress(selectedWalletCoin);
   }, [selectedWalletCoin]);
 
+  // Auto-poll while deposit address generation is pending
+  useEffect(() => {
+    if (walletAddressStatus !== 'pending') return;
+    let attempts = 0;
+    const interval = setInterval(() => {
+      attempts += 1;
+      if (attempts > 5) {
+        clearInterval(interval);
+        return;
+      }
+      fetchWalletAddress(selectedWalletCoin);
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [walletAddressStatus, selectedWalletCoin]);
+
+  // Prevent swap from targeting the same coin when source coin changes
+  useEffect(() => {
+    if (selectedCoin === swapToCoin) {
+      const alt = ['btc', 'eth', 'usdt'].find((c) => c !== selectedCoin);
+      if (alt) setSwapToCoin(alt);
+    }
+  }, [selectedCoin, swapToCoin]);
+
   const {
     pinModalOpen,
     pinModalTitle,
@@ -348,9 +371,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                     <p className="text-[11px] text-gray-500">
                       {priceSources[crypto.id] === 'admin_override'
                         ? 'Configured price'
-                        : priceSources[crypto.id] === 'coingecko'
-                        ? 'Market rate (CoinGecko)'
-                        : 'Market rate (Quidax)'}
+                        : 'Live market rate'}
                     </p>
                     <p className={`text-xs font-semibold ${(crypto.change ?? 0) >= 0 ? 'text-green-500' : 'text-red-500'}`}>
                       {crypto.change == null ? '24h change N/A' : `${crypto.change >= 0 ? '+' : ''}${crypto.change}% (24h)`}

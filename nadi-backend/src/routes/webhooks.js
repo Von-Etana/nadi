@@ -239,7 +239,7 @@ async function handleChargeCompleted(data, providerName = 'flutterwave') {
       user: userId,
       type: 'transaction',
       title: 'Wallet Funded',
-      message: `Your wallet has been credited with NGN ${parseFloat(amount).toLocaleString()} via ${providerName.toUpperCase()}`,
+      message: `Your wallet has been credited with NGN ${parseFloat(amount).toLocaleString()}`,
       relatedTo: { table: 'transactions', id: result.tx_id },
       channels: { inApp: true, email: true, sms: true }
     }).catch(err => logger.error('Webhook notification error:', err));
@@ -247,42 +247,22 @@ async function handleChargeCompleted(data, providerName = 'flutterwave') {
     // Automatic one-time referral bonus payout on first qualifying deposit (>= NGN 1,000)
     if (Number(amount) >= 1000) {
       try {
-        const { data: depositor } = await supabase
-          .from('users')
-          .select('id, first_name, referred_by, preferences')
-          .eq('id', userId)
-          .maybeSingle();
+        const bonusAmount = 500;
+        const bonusRef = `REF-BONUS-${String(userId).slice(0, 8)}-${Date.now()}`;
+        const { data: claimRes, error: claimErr } = await supabase.rpc('claim_referral_bonus', {
+          p_referred_user_id: userId,
+          p_bonus_amount: bonusAmount,
+          p_ref: bonusRef
+        });
 
-        if (depositor?.referred_by && !depositor?.preferences?.referralRewarded) {
-          const bonusAmount = 500;
-          const bonusRef = `REF-BONUS-${String(userId).slice(0, 8)}-${Date.now()}`;
-          const { data: bonusRes, error: bonusErr } = await supabase.rpc('execute_wallet_credit', {
-            p_user_id: depositor.referred_by,
-            p_amount: bonusAmount,
-            p_ref: bonusRef,
-            p_type: 'referral_bonus',
-            p_category: 'wallet',
-            p_description: `Referral Bonus for ${depositor.first_name || 'invited user'}`,
-            p_details: { referredUserId: userId }
-          });
-
-          if (!bonusErr && bonusRes?.success) {
-            await supabase
-              .from('users')
-              .update({
-                preferences: { ...(depositor.preferences || {}), referralRewarded: true },
-                updated_at: new Date().toISOString()
-              })
-              .eq('id', userId);
-
-            await createNotification({
-              user: depositor.referred_by,
-              type: 'wallet',
-              title: 'Referral Bonus Credited!',
-              message: `You earned ₦${bonusAmount.toLocaleString()} because your referral funded their Nadi wallet.`,
-              relatedTo: { table: 'transactions', id: bonusRes.tx_id }
-            }).catch(() => undefined);
-          }
+        if (!claimErr && claimRes?.claimed && claimRes?.referrer_id) {
+          await createNotification({
+            user: claimRes.referrer_id,
+            type: 'wallet',
+            title: 'Referral Bonus Credited!',
+            message: `You earned ₦${bonusAmount.toLocaleString()} because your referral funded their Nadi wallet.`,
+            relatedTo: { table: 'transactions', id: claimRes.tx_id }
+          }).catch(() => undefined);
         }
       } catch (refErr) {
         logger.warn('Referral bonus processing skipped:', refErr.message);

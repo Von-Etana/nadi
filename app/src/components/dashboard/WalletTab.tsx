@@ -19,6 +19,7 @@ import { walletApi } from '@/services/api';
 import { paymentService } from '@/services/payment';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
+import { toast } from 'sonner';
 
 interface WalletTabProps {
   balance: number;
@@ -45,6 +46,8 @@ export const WalletTab = ({
   const [balance, setBalance] = useState(initialBalance);
   const [ledgerBalance, setLedgerBalance] = useState(initialBalance);
   const [virtualAccount, setVirtualAccount] = useState<any>(null);
+  const [virtualAccountLoading, setVirtualAccountLoading] = useState(true);
+  const [virtualAccountError, setVirtualAccountError] = useState<string | null>(null);
   const [cryptoBalances, setCryptoBalances] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -102,12 +105,20 @@ export const WalletTab = ({
 
   const fetchVirtualAccount = async () => {
     try {
+      setVirtualAccountLoading(true);
+      setVirtualAccountError(null);
       const res = await walletApi.getVirtualAccount();
       if (res.data && res.data.success && res.data.virtualAccount) {
         setVirtualAccount(res.data.virtualAccount);
+      } else {
+        setVirtualAccount(null);
+        setVirtualAccountError(res.error || res.data?.message || 'Unable to generate your dedicated bank account right now.');
       }
     } catch (err: any) {
       console.error('Failed to get virtual account:', err);
+      setVirtualAccountError(err?.message || 'Unable to generate your dedicated bank account right now.');
+    } finally {
+      setVirtualAccountLoading(false);
     }
   };
 
@@ -176,7 +187,7 @@ export const WalletTab = ({
   // Handle funding via Flutterwave
   const handleFundWallet = async () => {
     if (!fundAmount || isNaN(parseFloat(fundAmount)) || parseFloat(fundAmount) < 100) {
-      alert('Please enter a valid amount (minimum ₦100)');
+      toast.error('Please enter a valid amount (minimum ₦100)');
       return;
     }
 
@@ -184,17 +195,18 @@ export const WalletTab = ({
       setFundingInProgress(true);
 
       // 1. Initialize fund transaction on the backend
-      const fundResponse = await walletApi.fundWallet({
+      const fundResponse: any = await walletApi.fundWallet({
         amount: parseFloat(fundAmount),
-        method: 'card',
+        method: activeMethod === 'ussd' ? 'ussd' : 'card',
         provider: 'flutterwave'
       });
+      const payload = fundResponse?.data ?? fundResponse;
 
-      if (!fundResponse || !fundResponse.success) {
-        throw new Error(fundResponse?.message || 'Failed to initialize funding');
+      if (!payload || !payload.success || !payload.transaction?.reference) {
+        throw new Error(fundResponse?.error || payload?.message || 'Failed to initialize funding');
       }
 
-      const txRef = fundResponse.transaction.reference;
+      const txRef = payload.transaction.reference;
       
       // 2. Open Flutterwave Inline Modal
       await paymentService.flutterwave.pay({
@@ -208,16 +220,16 @@ export const WalletTab = ({
           setFundAmount('');
           // Re-fetch balance
           fetchWalletDetails();
-          alert(`Successfully funded wallet with ₦${parseFloat(fundAmount).toLocaleString()}`);
+          toast.success(`Successfully funded wallet with ₦${parseFloat(fundAmount).toLocaleString()}`);
         },
         onClose: () => {
-          console.log('Flutterwave checkout closed');
+          console.log('Checkout closed');
         }
       });
 
     } catch (err: any) {
       console.error('Wallet funding error:', err);
-      alert(err.message || 'Payment initialization failed. Please try again.');
+      toast.error(err.message || 'Payment initialization failed. Please try again.');
     } finally {
       setFundingInProgress(false);
     }
@@ -363,7 +375,7 @@ export const WalletTab = ({
               <button 
                 onClick={() => {
                   navigator.clipboard.writeText(virtualAccount.accountNumber);
-                  alert('Account number copied!');
+                  toast.success('Account number copied!');
                 }}
                 className="px-2.5 py-1 bg-white/15 hover:bg-white/25 rounded-md text-[10px] uppercase font-bold tracking-wider transition-colors"
               >
@@ -422,7 +434,7 @@ export const WalletTab = ({
             <div className="space-y-4">
               <div className="bg-orange-50/60 border border-[#ea580c]/10 rounded-xl p-4 flex gap-3 text-xs text-[#c2410c]">
                 <ShieldCheck className="w-5 h-5 text-[#ea580c] flex-shrink-0" />
-                <p>Card transactions are fully secured. We do not store your credentials. Payments are processed natively via Flutterwave inline overlays.</p>
+                <p>Card transactions are fully secured. We do not store your card details. Payments are processed via our encrypted checkout gateway.</p>
               </div>
 
               <Button 
@@ -468,10 +480,25 @@ export const WalletTab = ({
                     {copiedVirtualAcc ? 'Account Number Copied!' : 'Copy Account Number'}
                   </button>
                 </div>
-              ) : (
+              ) : virtualAccountLoading ? (
                 <div className="flex flex-col items-center gap-2 py-4">
                   <RefreshCw className="w-6 h-6 text-[#ea580c] animate-spin" />
                   <p className="text-xs text-[#666]">Generating your dedicated bank account...</p>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-3 py-4">
+                  <AlertCircle className="w-7 h-7 text-amber-500" />
+                  <p className="text-xs text-[#666] max-w-xs">
+                    {virtualAccountError || 'Dedicated bank account could not be generated yet.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={fetchVirtualAccount}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold rounded-xl transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Generate Account Number
+                  </button>
                 </div>
               )}
             </div>
@@ -482,7 +509,9 @@ export const WalletTab = ({
               <div className="bg-[#f5f5f5] rounded-2xl p-6 text-center space-y-3">
                 <Smartphone className="w-12 h-12 text-[#ea580c] mx-auto" />
                 <p className="text-[#1a1a1a] font-bold">Dial USSD Code</p>
-                <p className="text-2xl font-black text-[#ea580c] tracking-wider">*565*6*{virtualAccount?.accountNumber || '8123456789'}#</p>
+                <p className="text-2xl font-black text-[#ea580c] tracking-wider">
+                  {virtualAccount?.accountNumber ? `*565*6*${virtualAccount.accountNumber}#` : 'Use USSD Checkout Below'}
+                </p>
                 <p className="text-xs text-[#666] max-w-xs mx-auto">Dial this code from your registered phone number, input your bank pin to complete the funding.</p>
               </div>
 
@@ -686,7 +715,7 @@ export const WalletTab = ({
 
               <Button 
                 type="submit"
-                disabled={withdrawLoading || resolvingAccount || !accountName || accountName.includes('Error')}
+                disabled={withdrawLoading || resolvingAccount || !accountName || accountName.includes('Error') || accountName.includes('could not be resolved')}
                 className="w-full h-12 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98]"
               >
                 {withdrawLoading ? 'Processing Withdrawal...' : 'Withdraw Funds'}
