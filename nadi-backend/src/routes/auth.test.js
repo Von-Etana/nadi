@@ -65,7 +65,8 @@ const mockSupabase = {
   storage: { from: jest.fn() },
   auth: {
     admin: {
-      createUser: jest.fn()
+      createUser: jest.fn(),
+      deleteUser: jest.fn()
     },
     signInWithPassword: jest.fn(),
     signOut: jest.fn(),
@@ -132,6 +133,47 @@ describe('Auth Router Test Suite', () => {
   });
 
   describe('POST /register', () => {
+    const registration = { firstName: 'Ada', lastName: 'Okafor', email: 'ada@example.com', phone: '+2348012345678', password: 'Password1!' };
+
+    it('returns a session only after the profile and wallet exist', async () => {
+      mockSupabase.from.mockImplementation((table) => ({
+        select: jest.fn(() => ({
+          or: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }) })),
+          eq: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: table === 'operational_settings' ? null : { id: `${table}-1` }, error: null }) }))
+        }))
+      }));
+      mockSupabase.auth.admin.createUser.mockResolvedValue({ data: { user: { id: 'new-user' } }, error: null });
+      mockAnonAuth.signInWithPassword.mockResolvedValue({ data: { user: { id: 'new-user' }, session: { access_token: 'access', refresh_token: 'refresh' } }, error: null });
+      setupMockReqRes(registration);
+      await getRouteHandler('/register')(req, res);
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, token: 'access', refreshToken: 'refresh' }));
+      expect(mockSupabase.auth.admin.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('does not create an account if the duplicate lookup fails', async () => {
+      mockSupabase.from.mockReturnValue({ select: jest.fn(() => ({ or: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { message: 'database unavailable' } }) })) })) });
+      setupMockReqRes(registration);
+      await getRouteHandler('/register')(req, res);
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(mockSupabase.auth.admin.createUser).not.toHaveBeenCalled();
+    });
+
+    it('cleans up an auth user when profile or wallet provisioning fails', async () => {
+      mockSupabase.from.mockImplementation((table) => ({
+        select: jest.fn(() => ({
+          or: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }) })),
+          eq: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: table === 'users' ? { id: 'new-user' } : null, error: null }) }))
+        }))
+      }));
+      mockSupabase.auth.admin.createUser.mockResolvedValue({ data: { user: { id: 'new-user' } }, error: null });
+      mockSupabase.auth.admin.deleteUser.mockResolvedValue({ error: null });
+      setupMockReqRes(registration);
+      await getRouteHandler('/register')(req, res);
+      expect(mockSupabase.auth.admin.deleteUser).toHaveBeenCalledWith('new-user');
+      expect(mockAnonAuth.signInWithPassword).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(503);
+    });
     it('blocks duplicate email or phone registrations', async () => {
       mockSupabase.from.mockReturnValue({
         select: jest.fn(() => ({

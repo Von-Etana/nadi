@@ -4,7 +4,7 @@ const logger = require('../utils/logger');
 
 class QuidaxService {
   constructor() {
-    this.apiKey = process.env.QUIDAX_API_KEY;
+    this.apiKey = process.env.QUIDAX_API_KEY?.trim();
     if (!this.apiKey) {
       logger.error('🔴 QUIDAX_API_KEY is missing from environment variables.');
     }
@@ -29,21 +29,44 @@ class QuidaxService {
     this.ensureConfigured();
     const symbols = ['btc', 'eth', 'usdt'];
     const books = await Promise.all(symbols.map(symbol => this.client.get(`/markets/${symbol}ngn/order_book`, {
-      params: { ask_limit: 5, bids_limit: 5 }
+      params: { ask_limit: 20, bids_limit: 20 }
     })));
-    return Object.fromEntries(books.map((response, index) => {
+    const isActiveLevel = (entry) => {
+      const price = Number(entry?.price ?? entry?.[0]);
+      const volume = Number(entry?.volume ?? entry?.[1]);
+      const state = typeof entry?.state === 'string' ? entry.state.toUpperCase() : null;
+      const openState = !state || ['WAIT', 'NEW', 'NEW_', 'OPEN', 'PARTIAL'].includes(state);
+      return openState && Number.isFinite(price) && price > 0 && Number.isFinite(volume) && volume > 0;
+    };
+    const parsedEntries = books.map((response, index) => {
       const book = this.normalizeApiData(response);
-      const asks = Array.isArray(book?.asks) ? book.asks : [];
-      const bids = Array.isArray(book?.bids) ? book.bids : [];
-      const ask = Number(asks[0]?.price ?? asks[0]?.[0]);
-      const bid = Number(bids[0]?.price ?? bids[0]?.[0]);
-      const askDepth = asks.reduce((sum, entry) => sum + (Number(entry?.volume ?? entry?.[1]) || 0), 0);
-      const bidDepth = bids.reduce((sum, entry) => sum + (Number(entry?.volume ?? entry?.[1]) || 0), 0);
-      if (!Number.isFinite(ask) || ask <= 0 || !Number.isFinite(bid) || bid <= 0) {
-        throw new Error(`Market order book unavailable for ${symbols[index].toUpperCase()}`);
-      }
+      const asks = (Array.isArray(book?.asks) ? book.asks : [])
+        .filter(isActiveLevel)
+        .sort((a, b) => Number(a?.price ?? a?.[0]) - Number(b?.price ?? b?.[0]));
+      const bids = (Array.isArray(book?.bids) ? book.bids : [])
+        .filter(isActiveLevel)
+        .sort((a, b) => Number(b?.price ?? b?.[0]) - Number(a?.price ?? a?.[0]));
+      const ask = asks.length ? Number(asks[0]?.price ?? asks[0]?.[0]) : NaN;
+      const bid = bids.length ? Number(bids[0]?.price ?? bids[0]?.[0]) : NaN;
+      const askDepth = asks.reduce((sum, entry) => sum + Number(entry?.volume ?? entry?.[1]), 0);
+      const bidDepth = bids.reduce((sum, entry) => sum + Number(entry?.volume ?? entry?.[1]), 0);
       return [symbols[index], { ask, bid, askDepth, bidDepth }];
-    }));
+    });
+
+    const missing = parsedEntries.some(([, v]) => !Number.isFinite(v.ask) || v.ask <= 0 || !Number.isFinite(v.bid) || v.bid <= 0);
+    if (missing) {
+      const tickerRates = await this.getLiveRates();
+      return Object.fromEntries(parsedEntries.map(([symbol, v]) => {
+        const ref = Number(tickerRates?.[symbol]);
+        return [symbol, {
+          ask: Number.isFinite(v.ask) && v.ask > 0 ? v.ask : ref,
+          bid: Number.isFinite(v.bid) && v.bid > 0 ? v.bid : ref,
+          askDepth: v.askDepth || 0,
+          bidDepth: v.bidDepth || 0
+        }];
+      }));
+    }
+    return Object.fromEntries(parsedEntries);
   }
 
   normalizeApiData(response) {
@@ -157,6 +180,7 @@ class QuidaxService {
         return { address: defaultAddress, network: coin, status: 'active', message: 'Wallet address ready' };
       }
     } catch (err) {
+      if (err.response?.status === 401 || err.response?.status === 403) throw err;
       logger.warn(`Default deposit address unavailable for ${coin}: ${err.message}`);
     }
 
@@ -175,6 +199,7 @@ class QuidaxService {
         };
       }
     } catch (err) {
+      if (err.response?.status === 401 || err.response?.status === 403) throw err;
       logger.warn(`Failed to fetch wallet for sub-user ${quidaxUserId} on ${coin}: ${err.message}`);
     }
 
@@ -194,6 +219,7 @@ class QuidaxService {
         };
       }
     } catch (err) {
+      if (err.response?.status === 401 || err.response?.status === 403) throw err;
       logger.warn(`Failed to list addresses for sub-user ${quidaxUserId} on ${coin}: ${err.message}`);
     }
 

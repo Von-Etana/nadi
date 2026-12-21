@@ -14,7 +14,7 @@ const { verifyUserTransactionPin } = require('../utils/pinGuard');
 const pendingVirtualAccountCreations = new Map();
 
 // Flutterwave config
-const FLUTTERWAVE_SECRET = process.env.FLUTTERWAVE_SECRET_KEY;
+const FLUTTERWAVE_SECRET = process.env.FLUTTERWAVE_SECRET_KEY?.trim();
 const FLUTTERWAVE_BASE_URL = 'https://api.flutterwave.com/v3';
 
 // Bank list in-memory cache (24 hours expiration)
@@ -98,6 +98,13 @@ router.get('/virtual-account', auth, async (req, res) => {
           message: 'Virtual account generated successfully'
         });
       }
+      if (existingResult?.error) {
+        return res.status(503).json({
+          success: false,
+          code: existingResult.error,
+          message: 'Bank account generation is unavailable. Please use card funding or contact support.'
+        });
+      }
       return res.status(503).json({
         success: false,
         code: 'PROVIDER_UNAVAILABLE',
@@ -147,8 +154,15 @@ router.get('/virtual-account', auth, async (req, res) => {
             logger.warn('Virtual account creation returned non-success response:', flwRes.data);
           }
         } catch (flwErr) {
+          if (flwErr.response?.status === 401 || flwErr.response?.data?.message === 'Invalid authorization key') {
+            logger.error('Flutterwave rejected virtual account credentials (401). Check FLUTTERWAVE_SECRET_KEY on the backend host.');
+            return { error: 'PROVIDER_AUTH_ERROR' };
+          }
           logger.warn('Virtual account generation warning:', flwErr.response?.data || flwErr.message);
         }
+      } else {
+        logger.error('FLUTTERWAVE_SECRET_KEY is missing or is a placeholder.');
+        return { error: 'PROVIDER_NOT_CONFIGURED' };
       }
 
       if (created?.accountNumber) {
@@ -166,6 +180,14 @@ router.get('/virtual-account', auth, async (req, res) => {
       virtualAccount = await createPromise;
     } finally {
       pendingVirtualAccountCreations.delete(req.user.id);
+    }
+
+    if (virtualAccount?.error) {
+      return res.status(503).json({
+        success: false,
+        code: virtualAccount.error,
+        message: 'Bank account generation is unavailable. Please use card funding or contact support.'
+      });
     }
 
     if (!virtualAccount?.accountNumber) {
@@ -660,19 +682,22 @@ router.get('/banks', auth, async (req, res) => {
       });
     }
 
-    const response = await axios.get(`${FLUTTERWAVE_BASE_URL}/banks/NGN`, {
+    const response = await axios.get(`${FLUTTERWAVE_BASE_URL}/banks/NG`, {
       headers: {
         Authorization: `Bearer ${FLUTTERWAVE_SECRET}`
       }
     });
 
-    if (response.data.status === 'success') {
+    if (response.data.status === 'success' && Array.isArray(response.data.data)) {
       const banks = response.data.data.map(b => ({
         id: b.id,
         name: b.name,
         code: b.code
       }));
 
+      if (banks.length === 0) {
+        return res.status(503).json({ success: false, message: 'Bank list is temporarily unavailable.' });
+      }
       cachedBanks = banks;
       banksCacheExpiry = Date.now() + 24 * 60 * 60 * 1000;
 
@@ -688,9 +713,9 @@ router.get('/banks', auth, async (req, res) => {
     }
   } catch (error) {
     logger.error('Get banks error:', error.response?.data || error.message);
-    res.status(500).json({
+    res.status(503).json({
       success: false,
-      message: 'Failed to fetch banks'
+      message: 'Bank list is temporarily unavailable. Please try again later.'
     });
   }
 });

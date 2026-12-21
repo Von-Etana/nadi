@@ -25,12 +25,14 @@ interface WalletTabProps {
   balance: number;
   showBalance: boolean;
   setShowBalance: (show: boolean) => void;
+  onVerifyBvn: () => void;
 }
 
 export const WalletTab = ({ 
   balance: initialBalance, 
   showBalance, 
-  setShowBalance 
+  setShowBalance,
+  onVerifyBvn
 }: WalletTabProps) => {
   const { user } = useAuth();
   const {
@@ -76,6 +78,8 @@ export const WalletTab = ({
   
   // Bank List state
   const [banks, setBanks] = useState<any[]>([]);
+  const [banksLoading, setBanksLoading] = useState(false);
+  const [banksError, setBanksError] = useState<string | null>(null);
 
   const paymentMethods = [
     { id: 'card', label: 'Debit Card', icon: CreditCard },
@@ -104,6 +108,11 @@ export const WalletTab = ({
   };
 
   const fetchVirtualAccount = async () => {
+    if (!user?.bvnVerified) {
+      setVirtualAccount(null);
+      setVirtualAccountLoading(false);
+      return;
+    }
     try {
       setVirtualAccountLoading(true);
       setVirtualAccountError(null);
@@ -122,38 +131,28 @@ export const WalletTab = ({
     }
   };
 
+  const loadBanks = async () => {
+    setBanksLoading(true);
+    setBanksError(null);
+    try {
+      const res = await walletApi.getBanks();
+      if (res.data?.success && Array.isArray(res.data.banks) && res.data.banks.length > 0) {
+        setBanks(res.data.banks);
+      } else {
+        setBanks([]);
+        setBanksError(res.error || 'Bank list is temporarily unavailable.');
+      }
+    } catch {
+      setBanks([]);
+      setBanksError('Bank list is temporarily unavailable.');
+    } finally {
+      setBanksLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchWalletDetails();
     fetchVirtualAccount();
-
-    // Load banks
-    const loadBanks = async () => {
-      try {
-        const res = await walletApi.getBanks();
-        if (res.data && res.data.success) {
-          setBanks(res.data.banks || []);
-        } else {
-          // Fallback static list of top banks
-          setBanks([
-            { code: '058', name: 'GTBank' },
-            { code: '057', name: 'Zenith Bank' },
-            { code: '044', name: 'Access Bank' },
-            { code: '011', name: 'First Bank' },
-            { code: '033', name: 'UBA' },
-            { code: '050', name: 'Ecobank' },
-            { code: '214', name: 'FCMB' },
-            { code: '070', name: 'Fidelity Bank' },
-            { code: '030', name: 'Heritage Bank' },
-            { code: '221', name: 'Stanbic IBTC' },
-            { code: '232', name: 'Sterling Bank' },
-            { code: '032', name: 'Union Bank' },
-            { code: '035', name: 'Wema Bank' }
-          ]);
-        }
-      } catch (e) {
-        console.error('Error fetching banks list:', e);
-      }
-    };
     loadBanks();
   }, [user]);
 
@@ -480,6 +479,13 @@ export const WalletTab = ({
                     {copiedVirtualAcc ? 'Account Number Copied!' : 'Copy Account Number'}
                   </button>
                 </div>
+              ) : !user?.bvnVerified ? (
+                <div className="flex flex-col items-center gap-3 py-4 text-center">
+                  <ShieldCheck className="w-7 h-7 text-amber-600" />
+                  <p className="text-sm font-semibold">Verify your BVN first</p>
+                  <p className="text-xs text-[#666] max-w-xs">BVN verification is required to generate your dedicated bank account for transfers.</p>
+                  <Button type="button" onClick={onVerifyBvn}>Verify BVN in Settings</Button>
+                </div>
               ) : virtualAccountLoading ? (
                 <div className="flex flex-col items-center gap-2 py-4">
                   <RefreshCw className="w-6 h-6 text-[#ea580c] animate-spin" />
@@ -666,12 +672,14 @@ export const WalletTab = ({
                     onChange={(e) => setSelectedBank(e.target.value)}
                     className="w-full h-12 rounded-xl border border-[#e2e2e2] px-3 bg-white text-sm focus:outline-none focus:ring-1 focus:ring-[#ea580c] focus:border-[#ea580c]"
                     required
+                    disabled={banksLoading || banks.length === 0}
                   >
-                    <option value="">-- Choose Bank --</option>
+                    <option value="">{banksLoading ? 'Loading banks...' : '-- Choose Bank --'}</option>
                     {banks.map((bank) => (
                       <option key={bank.code} value={bank.code}>{bank.name}</option>
                     ))}
                   </select>
+                  {banksError && <div className="flex items-center gap-2 text-xs text-red-700"><span>{banksError}</span><button type="button" className="underline" onClick={loadBanks}>Retry</button></div>}
                 </div>
 
                 <div className="space-y-1">

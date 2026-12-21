@@ -37,6 +37,10 @@ const Register = () => {
     setSuccessMessage('');
 
     if (step < 3) {
+      if (step === 2 && !/^\+?[1-9]\d{1,14}$/.test(formData.phone.replace(/[\s()-]/g, ''))) {
+        setError('Enter a valid phone number, including country code.');
+        return;
+      }
       setStep(step + 1);
       return;
     }
@@ -71,7 +75,7 @@ const Register = () => {
         firstName: formData.firstName,
         lastName: formData.lastName,
         email: formData.email,
-        phone: formData.phone,
+        phone: formData.phone.replace(/[\s()-]/g, ''),
         password: formData.password,
         referralCode,
       });
@@ -151,7 +155,7 @@ const Register = () => {
 
           {successMessage && !error && (
             <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-xl text-green-700 text-sm">
-              {successMessage}
+              {successMessage} <Link to="/login" className="font-semibold underline">Go to login</Link>
             </div>
           )}
 

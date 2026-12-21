@@ -235,11 +235,18 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       // 3. Fetch/generate deposit address from Quidax
       addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol);
     } catch (quidaxErr) {
-      logger.warn(`Crypto address generation unavailable for ${symbol}:`, quidaxErr.response?.data || quidaxErr.message);
+      const providerAuthError = quidaxErr.response?.status === 401 || quidaxErr.response?.status === 403;
+      const providerNotConfigured = quidaxErr.message === 'CRYPTO_PROVIDER_NOT_CONFIGURED';
+      if (providerAuthError) {
+        logger.error(`Quidax rejected deposit-address credentials (${quidaxErr.response.status}). Check QUIDAX_API_KEY on the backend host.`);
+      } else {
+        logger.warn(`Crypto address generation unavailable for ${symbol}: ${quidaxErr.message}`);
+      }
       return res.status(503).json({
         success: false,
-        message: (quidaxErr.message === 'CRYPTO_PROVIDER_NOT_CONFIGURED' || quidaxErr.message === 'QUIDAX_API_KEY is not configured')
-          ? 'Crypto wallet generation is temporarily unavailable. Please contact support.'
+        code: providerAuthError ? 'PROVIDER_AUTH_ERROR' : providerNotConfigured ? 'PROVIDER_NOT_CONFIGURED' : 'PROVIDER_UNAVAILABLE',
+        message: (providerAuthError || providerNotConfigured)
+          ? 'Crypto deposits are unavailable. Please contact support.'
           : 'Deposit address is temporarily unavailable. Please try again shortly.'
       });
     }

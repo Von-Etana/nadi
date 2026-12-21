@@ -79,6 +79,58 @@ describe('Wallet Router Test Suite', () => {
   });
 
   // ==========================================
+  // GET /virtual-account tests
+  // ==========================================
+  describe('GET /virtual-account', () => {
+    beforeEach(() => {
+      setupMockReqRes();
+      req.user = {
+        ...req.user,
+        email: 'customer@example.com',
+        first_name: 'Ada',
+        last_name: 'User',
+        phone: '08012345678',
+        bvn_verified: true,
+        bvn_number: '12345678901'
+      };
+      supabase.from = jest.fn(() => ({
+        select: jest.fn(() => ({
+          eq: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'wallet-1', virtual_account: null }, error: null }) }))
+        }))
+      }));
+    });
+
+    it('reports provider credential failure without claiming an account was created', async () => {
+      axios.post.mockRejectedValueOnce({ response: { status: 401, data: { status: 'error', message: 'Invalid authorization key' } } });
+
+      await getRouteHandler('/virtual-account', 'get')(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 'PROVIDER_AUTH_ERROR' }));
+      expect(supabase.from).toHaveBeenCalledTimes(1);
+    });
+
+    it('persists and returns a provider-issued account', async () => {
+      axios.post.mockResolvedValueOnce({ data: { status: 'success', data: {
+        account_number: '1234567890', bank_name: 'Flutterwave MFB', flw_ref: 'FLW-1'
+      } } });
+      const update = jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ error: null }) }));
+      supabase.from.mockImplementationOnce(() => ({
+        select: jest.fn(() => ({
+          eq: jest.fn(() => ({ maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'wallet-1', virtual_account: null }, error: null }) }))
+        }))
+      })).mockImplementationOnce(() => ({ update }));
+
+      await getRouteHandler('/virtual-account', 'get')(req, res);
+
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ virtual_account: expect.objectContaining({
+        provider: 'flutterwave', accountNumber: '1234567890', bankName: 'Flutterwave MFB'
+      }) }));
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, virtualAccount: expect.objectContaining({ accountNumber: '1234567890' }) }));
+    });
+  });
+
+  // ==========================================
   // POST /fund tests
   // ==========================================
   describe('POST /fund', () => {
@@ -145,7 +197,7 @@ describe('Wallet Router Test Suite', () => {
       
       await getBanksHandler(req, res);
 
-      expect(axios.get).toHaveBeenCalledWith('https://api.flutterwave.com/v3/banks/NGN', expect.any(Object));
+      expect(axios.get).toHaveBeenCalledWith('https://api.flutterwave.com/v3/banks/NG', expect.any(Object));
       expect(res.json).toHaveBeenCalledWith({
         success: true,
         banks: [

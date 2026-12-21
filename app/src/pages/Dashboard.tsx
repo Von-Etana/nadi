@@ -411,6 +411,7 @@ const Dashboard = () => {
               balance={defaultBalance} 
               showBalance={showBalance}
               setShowBalance={setShowBalance}
+              onVerifyBvn={() => setActiveTab('settings')}
             />
           )}
           {activeTab === 'delivery' && <DeliveryTab />}

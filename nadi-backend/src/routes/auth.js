@@ -110,11 +110,12 @@ router.post('/register', [
     }
 
     // Check if user exists in public.users
-    const { data: existingUser } = await supabase
+    const { data: existingUser, error: lookupError } = await supabase
       .from('users')
       .select('id')
       .or(`email.eq.${email},phone.eq.${phone}`)
       .maybeSingle();
+    if (lookupError) throw lookupError;
 
     if (existingUser) {
       return res.status(400).json({
@@ -145,7 +146,7 @@ router.post('/register', [
       user_metadata: { firstName, lastName, phone }
     });
 
-    if (authError || !authData.user) {
+    if (authError || !authData?.user) {
       return res.status(400).json({
         success: false,
         message: authError ? authError.message : 'Registration failed'
@@ -153,6 +154,17 @@ router.post('/register', [
     }
 
     const userId = authData.user.id;
+
+    const { data: profile, error: profileError } = await supabase
+      .from('users').select('id').eq('id', userId).maybeSingle();
+    const { data: wallet, error: walletError } = await supabase
+      .from('wallets').select('id').eq('user_id', userId).maybeSingle();
+    if (profileError || walletError || !profile || !wallet) {
+      logger.error('Registration provisioning failed:', profileError || walletError || 'Missing profile or wallet');
+      const { error: cleanupError } = await supabase.auth.admin.deleteUser(userId);
+      if (cleanupError) logger.error('Failed to clean up incomplete registration:', cleanupError);
+      return res.status(503).json({ success: false, message: 'Account setup could not be completed. Please contact support before trying again.' });
+    }
 
     // Update referred_by if applicable
     if (referredBy) {
@@ -178,7 +190,7 @@ router.post('/register', [
       password
     });
 
-    if (signInError || !signInData?.session?.access_token || !signInData?.session?.refresh_token) {
+    if (signInError || signInData?.user?.id !== userId || !signInData?.session?.access_token || !signInData?.session?.refresh_token) {
       logger.error('Sign-in error after registration:', signInError);
       return res.status(201).json({
         success: true,
@@ -189,7 +201,7 @@ router.post('/register', [
           lastName,
           email,
           phone,
-          isEmailVerified: true
+          isEmailVerified: false
         }
       });
     }
@@ -207,7 +219,7 @@ router.post('/register', [
         lastName,
         email,
         phone,
-        isEmailVerified: true
+        isEmailVerified: false
       }
     });
   } catch (error) {
@@ -1127,7 +1139,15 @@ router.post('/kyc/bvn', auth, [
         }
       } catch (flwError) {
         logger.warn('Flutterwave BVN verification error:', flwError.response?.data || flwError.message);
-        return res.status(400).json({ success: false, message: 'Unable to verify BVN with payment provider.' });
+        const providerMessage = String(flwError.response?.data?.message || '');
+        const accessRestricted = /IP whitelisting|not enabled|not authorized/i.test(providerMessage) || flwError.response?.status === 403;
+        return res.status(accessRestricted ? 503 : 502).json({
+          success: false,
+          code: accessRestricted ? 'BVN_PROVIDER_ACCESS_REQUIRED' : 'BVN_PROVIDER_UNAVAILABLE',
+          message: accessRestricted
+            ? 'BVN verification is temporarily unavailable. Please contact support; no verification was completed.'
+            : 'BVN verification could not be completed. Please try again later.'
+        });
       }
     }
 
