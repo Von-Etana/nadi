@@ -566,7 +566,7 @@ router.post('/withdraw', auth, [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { crypto, amount, address, transactionPin } = req.body;
+    const { crypto, amount, address, network, transactionPin } = req.body;
     const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
     if (!pinCheck.ok) {
       return res.status(pinCheck.status).json({
@@ -606,12 +606,13 @@ router.post('/withdraw', auth, [
         req.user.last_name
       );
 
-      // 3. Trigger Quidax API withdrawal
+      // 3. Trigger crypto withdrawal with explicit network and reference
       const quidaxResponse = await quidaxService.createWithdrawal(
         quidaxUserId,
         symbol,
         amount,
-        address
+        address,
+        { network, reference }
       );
 
       if (quidaxResponse.status === 'success') {

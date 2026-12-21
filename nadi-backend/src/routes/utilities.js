@@ -119,9 +119,12 @@ router.post('/validate-meter', auth, [
     }
 
     const { provider, meterNumber } = req.body;
+    if (!/^\d+$/.test(String(provider || '').trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid provider ID' });
+    }
 
     const response = await reloadly.validateBillerAccount({
-      billerId: parseInt(provider),
+      billerId: parseInt(provider, 10),
       accountNumber: meterNumber
     });
 

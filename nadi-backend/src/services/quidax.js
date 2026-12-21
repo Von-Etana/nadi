@@ -103,15 +103,20 @@ class QuidaxService {
         const status = createError.response?.status;
         const msg = createError.response?.data?.message || '';
 
-        // If email is already taken / user exists in Quidax, fetch subusers list to locate ID
+        // If email is already taken / user exists in Quidax, paginate through subusers list to locate ID
         if (status === 422 || msg.includes('taken') || msg.includes('exists')) {
-          logger.info(`Sub-user already exists in Quidax for email: ${email}. Querying list...`);
-          const listResponse = await this.client.get('/users');
-          const matchingSubuser = (listResponse.data?.data || []).find(
-            s => typeof s?.email === 'string' && s.email.toLowerCase() === email.toLowerCase()
-          );
-          if (matchingSubuser) {
-            quidaxUserId = matchingSubuser.id;
+          logger.info(`Sub-user already exists for email: ${email}. Querying list...`);
+          for (let page = 1; page <= 10; page += 1) {
+            const listResponse = await this.client.get('/users', { params: { page, per_page: 100 } });
+            const rows = Array.isArray(listResponse.data?.data) ? listResponse.data.data : [];
+            const matchingSubuser = rows.find(
+              s => typeof s?.email === 'string' && s.email.toLowerCase() === email.toLowerCase()
+            );
+            if (matchingSubuser) {
+              quidaxUserId = matchingSubuser.id;
+              break;
+            }
+            if (rows.length < 100) break;
           }
         }
         
@@ -336,21 +341,36 @@ class QuidaxService {
   /**
    * Request cryptocurrency payout to external address
    */
-  async createWithdrawal(quidaxUserId, currency, amount, address) {
+  async createWithdrawal(quidaxUserId, currency, amount, address, { network, reference } = {}) {
     try {
       this.ensureConfigured();
 
-      const res = await this.client.post(`/users/${quidaxUserId}/withdraws`, {
-        currency: currency.toLowerCase(),
+      const coin = currency.toLowerCase();
+      const resolvedNetwork = network ? String(network).toLowerCase() : (coin === 'usdt' ? 'trc20' : undefined);
+      const payload = {
+        currency: coin,
         amount: amount,
         fund_uid: address,
-        transaction_note: 'Nadi Crypto Withdrawal'
-      });
+        transaction_note: 'Nadi Crypto Withdrawal',
+        ...(resolvedNetwork ? { network: resolvedNetwork } : {}),
+        ...(reference ? { reference } : {})
+      };
+
+      const res = await this.client.post(`/users/${quidaxUserId}/withdraws`, payload);
       return res.data;
     } catch (err) {
       logger.error(`Quidax createWithdrawal error: ${err.response?.data || err.message}`);
       throw err;
     }
+  }
+
+  /**
+   * Fetch status of a specific withdrawal for reconciliation
+   */
+  async getWithdrawal(quidaxUserId, withdrawalId) {
+    this.ensureConfigured();
+    const res = await this.client.get(`/users/${quidaxUserId}/withdraws/${encodeURIComponent(withdrawalId)}`);
+    return this.normalizeApiData(res);
   }
 }
 

@@ -177,20 +177,58 @@ async function getOperators(countryCode = 'NG') {
 }
 
 // Reloadly Utilities APIs (Electricity/Cable/Water)
+const billersCache = new Map();
+const BILLERS_CACHE_TTL_MS = 30 * 60 * 1000;
+
 async function getBillers(countryCode = 'NG') {
+  const key = String(countryCode || 'NG').toUpperCase();
+  const cached = billersCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
   try {
     const token = await getAccessToken('utilities');
-    const response = await axios.get(`${UTILITIES_AUDIENCE}/billers?countryCode=${countryCode}`, {
+    const response = await axios.get(`${UTILITIES_AUDIENCE}/billers?countryCode=${encodeURIComponent(key)}`, {
       headers: {
         'Authorization': `Bearer ${token}`,
         'Accept': 'application/com.reloadly.utilities-v1+json'
       }
     });
-    return Array.isArray(response.data) ? response.data : response.data?.content || [];
+    const list = Array.isArray(response.data) ? response.data : response.data?.content || [];
+    billersCache.set(key, { data: list, expiresAt: Date.now() + BILLERS_CACHE_TTL_MS });
+    return list;
   } catch (error) {
     logger.error('Reloadly Get Billers Error:', error.response?.data || error.message);
     throw new Error('Failed to retrieve utility billers');
   }
+}
+
+async function getTopupReportByCustomIdentifier(customIdentifier) {
+  const token = await getAccessToken('topups');
+  const response = await axios.get(`${TOPUPS_AUDIENCE}/topups/reports/transactions`, {
+    params: { customIdentifier, size: 10 },
+    timeout: 15000,
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Accept': 'application/com.reloadly.topups-v1+json'
+    }
+  });
+  const rows = Array.isArray(response.data) ? response.data : response.data?.content || [];
+  return rows.find(row => row.customIdentifier === customIdentifier) || null;
+}
+
+async function getBillTransactionByReference(referenceId) {
+  const token = await getAccessToken('utilities');
+  const response = await axios.get(`${UTILITIES_AUDIENCE}/transactions`, {
+    params: { referenceId, size: 10 },
+    timeout: 15000,
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Accept': 'application/com.reloadly.utilities-v1+json'
+    }
+  });
+  const rows = Array.isArray(response.data) ? response.data : response.data?.content || [];
+  return rows.find(row => row.referenceId === referenceId) || null;
 }
 
 async function validateBillerAccount({ billerId, accountNumber }) {
@@ -283,5 +321,7 @@ module.exports = {
   payBill,
   getOperatorById,
   getGiftCardProducts,
-  orderGiftCard
+  orderGiftCard,
+  getTopupReportByCustomIdentifier,
+  getBillTransactionByReference
 };

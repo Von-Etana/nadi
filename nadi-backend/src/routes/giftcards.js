@@ -43,7 +43,7 @@ function normalizeProduct(product) {
     senderFee: product.senderFee || product.fee || 0,
     discountPercentage: product.discountPercentage || product.discount || 0,
     denominationType: product.denominationType || (product.fixedRecipientDenominations?.length ? 'FIXED' : 'RANGE'),
-    provider: 'reloadly'
+    provider: 'live'
   };
 }
 
@@ -105,7 +105,7 @@ router.get('/available', auth, async (req, res) => {
     try {
       const products = await reloadly.getGiftCardProducts(process.env.GIFTCARD_COUNTRY_CODE || 'NG');
       const cards = (products || []).map(normalizeProduct).filter(card => card.id && card.name);
-      return res.json({ success: true, cards, provider: 'reloadly' });
+      return res.json({ success: true, cards, provider: 'live' });
     } catch (providerError) {
       logger.warn('Using fallback gift card catalog:', providerError.message);
       return res.json({
@@ -132,7 +132,7 @@ router.get('/rates', auth, async (req, res) => {
       const products = await reloadly.getGiftCardProducts(process.env.GIFTCARD_COUNTRY_CODE || 'NG');
       const cards = (products || []).map(normalizeProduct).filter(card => card.id && card.name);
       liveRates = buildLiveProductRates(cards);
-      provider = 'reloadly';
+      provider = 'live';
     } catch (providerError) {
       logger.warn('Gift card live product rates unavailable:', providerError.message);
       catalogMessage = providerError.message === 'Service is temporarily unavailable'

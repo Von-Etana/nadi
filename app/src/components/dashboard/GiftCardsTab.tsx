@@ -436,13 +436,13 @@ export const GiftCardsTab = () => {
               )}
 
               <div className={`border text-[10px] p-3 rounded-lg flex gap-2 ${
-                liveRatesProvider === 'reloadly'
+                liveRatesProvider === 'live'
                   ? 'bg-green-50 border-green-200 text-green-800'
                   : 'bg-orange-50 border-orange-200 text-orange-800'
               }`}>
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />
                 <p>
-                  {liveRatesProvider === 'reloadly'
+                  {liveRatesProvider === 'live'
                     ? 'Catalog available. Final price includes conversion and fees.'
                     : catalogMessage || 'Catalog temporarily unavailable. Please try again later.'}
                 </p>

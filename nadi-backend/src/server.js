@@ -367,9 +367,31 @@ app.set('io', io);
 // Start Server
 // ==============================
 const PORT = process.env.PORT || 5000;
+let reconciliationInterval = null;
+let reconciliationRunning = false;
+
 server.listen(PORT, () => {
   logger.info(`🚀 Server running on port ${PORT}`);
   logger.info(`📝 Environment: ${process.env.NODE_ENV || 'development'}`);
+
+  if (process.env.DISABLE_RECONCILIATION_CRON !== 'true') {
+    const { reconcilePendingTransactions } = require('./services/reconciliation');
+    const intervalMs = Math.max(60000, Number(process.env.RECONCILIATION_INTERVAL_MS) || 10 * 60 * 1000);
+    reconciliationInterval = setInterval(async () => {
+      if (reconciliationRunning) return;
+      reconciliationRunning = true;
+      try {
+        await reconcilePendingTransactions({ minAgeMinutes: 5 });
+      } catch (err) {
+        logger.warn('Background reconciliation cycle failed:', err.message);
+      } finally {
+        reconciliationRunning = false;
+      }
+    }, intervalMs);
+    if (typeof reconciliationInterval.unref === 'function') {
+      reconciliationInterval.unref();
+    }
+  }
 });
 
 // ==============================
@@ -377,6 +399,10 @@ server.listen(PORT, () => {
 // ==============================
 const gracefulShutdown = async (signal) => {
   logger.info(`${signal} received. Starting graceful shutdown...`);
+  if (reconciliationInterval) {
+    clearInterval(reconciliationInterval);
+    reconciliationInterval = null;
+  }
   
   // Stop accepting new connections
   server.close(() => {

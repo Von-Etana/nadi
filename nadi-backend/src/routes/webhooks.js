@@ -109,6 +109,36 @@ router.post('/quidax', async (req, res) => {
         p_symbol: symbol, p_amount: amount, p_hash: data.txid || data.hash || null
       });
       if (error || !result?.success) throw error || new Error('Deposit could not be reconciled');
+    } else if (eventType === 'wallet.address.generated') {
+      const symbol = String(data.currency || '').toLowerCase();
+      const providerUserId = data.user?.id || data.user_id;
+      const generatedAddress = data.address || data.fund_uid || null;
+      if (['btc', 'eth', 'usdt'].includes(symbol) && providerUserId && generatedAddress) {
+        const { data: targetUser } = await supabase
+          .from('users')
+          .select('id, preferences')
+          .eq('preferences->>quidaxUserId', String(providerUserId))
+          .maybeSingle();
+
+        if (targetUser) {
+          const prefs = targetUser.preferences && typeof targetUser.preferences === 'object' ? targetUser.preferences : {};
+          const cryptoAddresses = prefs.cryptoAddresses && typeof prefs.cryptoAddresses === 'object' ? prefs.cryptoAddresses : {};
+          cryptoAddresses[symbol] = {
+            provider: 'quidax',
+            verified: true,
+            address: String(generatedAddress),
+            network: data.network || symbol,
+            updatedAt: new Date().toISOString()
+          };
+          await supabase
+            .from('users')
+            .update({
+              preferences: { ...prefs, cryptoAddresses },
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', targetUser.id);
+        }
+      }
     } else if (eventType === 'withdraw.confirmed' || eventType === 'withdraw.successful') {
       const providerRef = String(data.id);
       await supabase

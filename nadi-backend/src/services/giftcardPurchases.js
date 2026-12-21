@@ -49,7 +49,7 @@ async function quoteGiftCard(productId, amount, currency, userId) {
     amount, currency, total, expires_at:new Date(Date.now()+60000).toISOString()
   }).select().single();
   if (error) throw error;
-  return { id:data.id, total, currency:'NGN', amount, denominationCurrency:currency, expiresAt:data.expires_at, source:'reloadly' };
+  return { id:data.id, total, currency:'NGN', amount, denominationCurrency:currency, expiresAt:data.expires_at, source:'live' };
 }
 
 async function settleGiftCard(card, providerOrder) {
