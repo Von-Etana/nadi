@@ -15,6 +15,17 @@ import { BitcoinIcon, EthereumIcon, TetherIcon } from '@/components/icons';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 
+const getDepositNetworkLabel = (asset: string, providerNetwork?: string | null) => {
+  const normalized = String(providerNetwork || '').trim().toLowerCase();
+  if (normalized && ![asset.toLowerCase(), 'btc', 'eth', 'usdt'].includes(normalized)) {
+    return providerNetwork;
+  }
+  if (asset === 'btc') return 'Bitcoin Mainnet';
+  if (asset === 'eth') return 'Ethereum (ERC20)';
+  if (asset === 'usdt') return 'Tron (TRC20)';
+  return providerNetwork || asset.toUpperCase();
+};
+
 const getCryptoSvgIcon = (symbol: string, className = "w-8 h-8") => {
   switch (symbol.toLowerCase()) {
     case 'btc':
@@ -412,11 +423,9 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[#1a1a1a] uppercase tracking-wide">{selectedWalletCoin} Deposit Address</span>
-                    {walletNetwork && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full">
-                        {walletNetwork}
-                      </span>
-                    )}
+                    <span className="text-[10px] font-bold px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full">
+                      Network: {getDepositNetworkLabel(selectedWalletCoin, walletNetwork)}
+                    </span>
                   </div>
 
                   {/* QR Code */}
