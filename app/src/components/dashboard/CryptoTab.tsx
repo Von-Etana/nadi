@@ -49,7 +49,6 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [usdPrices, setUsdPrices] = useState<Record<string, number | null>>({});
   const [priceSources, setPriceSources] = useState<Record<string, string>>({});
   const [priceChanges, setPriceChanges] = useState<Record<string, number | null>>({});
-  const [margins, setMargins] = useState<{ buyMargin: number; sellMargin: number } | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [cryptoHistory, setCryptoHistory] = useState<any[]>([]);
   const hasPrices = ['btc','eth','usdt'].every(symbol => Number.isFinite(prices[symbol]) && prices[symbol]>0);
@@ -94,7 +93,6 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       setUsdPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].usd ?? null])));
       setPriceSources(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].source])));
       setPriceChanges(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].change24h ?? null])));
-      setMargins(priceRes.data.margins || null);
       setLastUpdated(priceRes.data.lastUpdated || new Date().toISOString());
 
       // Fetch assets & recent crypto transactions
@@ -272,7 +270,6 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           {lastUpdated && (
             <p className="text-[11px] text-[#888]">
               Live rates updated {new Date(lastUpdated).toLocaleTimeString()}
-              {margins ? ` · Buy +${margins.buyMargin}% / Sell ${margins.sellMargin}%` : ''}
             </p>
           )}
         </div>
