@@ -449,6 +449,9 @@ export const cryptoApi = {
 
 // Logistics API
 export const logisticsApi = {
+  async getPlaceSuggestions(query: string) {
+    return httpClient.get(`/logistics/place-suggestions?q=${encodeURIComponent(query)}`);
+  },
   async createShipment(data: {
     pickupAddress: string;
     deliveryAddress: string;
@@ -787,6 +790,65 @@ export const adminApi = {
     const query = new URLSearchParams(params as any).toString();
     return httpClient.get(`/admin/reports/overview?${query}`);
   },
+
+  // Crypto Loans
+  async getLoans(params?: { status?: string; limit?: number }) {
+    const query = new URLSearchParams(params as any).toString();
+    return httpClient.get(`/admin/loans${query ? `?${query}` : ''}`);
+  },
+
+  async approveLoan(id: string, note?: string) {
+    return httpClient.post(`/admin/loans/${id}/approve`, { note });
+  },
+
+  async rejectLoan(id: string, reason?: string) {
+    return httpClient.post(`/admin/loans/${id}/reject`, { reason });
+  },
+
+  async liquidateLoan(id: string, data?: { reason?: string; force?: boolean }) {
+    return httpClient.post(`/admin/loans/${id}/liquidate`, data || {});
+  },
+};
+
+export const loansApi = {
+  async getConfig() {
+    return httpClient.get('/loans/config');
+  },
+
+  async getQuote(data: {
+    collateralSymbol: string;
+    collateralAmount: number;
+    tenureDays: number;
+    requestedPrincipalNgn?: number;
+  }) {
+    return httpClient.post('/loans/quote', data);
+  },
+
+  async getMyLoans() {
+    return httpClient.get('/loans');
+  },
+
+  async apply(data: {
+    collateralSymbol: string;
+    collateralAmount: number;
+    principalNgn: number;
+    tenureDays: number;
+    transactionPin: string;
+  }) {
+    return httpClient.post('/loans', data);
+  },
+
+  async cancel(id: string, reason?: string) {
+    return httpClient.post(`/loans/${id}/cancel`, { reason });
+  },
+
+  async repay(id: string, data: { amountNgn: number; transactionPin: string }) {
+    return httpClient.post(`/loans/${id}/repay`, data);
+  },
+
+  async topUpCollateral(id: string, data: { amount: number; transactionPin: string }) {
+    return httpClient.post(`/loans/${id}/top-up`, data);
+  },
 };
 
 // WebSocket for real-time updates
@@ -878,6 +940,7 @@ export const api = {
   utilities: utilitiesApi,
   giftCards: giftCardsApi,
   crypto: cryptoApi,
+  loans: loansApi,
   logistics: logisticsApi,
   fuel: fuelApi,
   driver: driverApi,

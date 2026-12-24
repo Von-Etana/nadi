@@ -9,6 +9,7 @@ const supabase = require('../utils/supabase');
 const quidaxService = require('../services/quidax');
 const { createNotification } = require('../services/notification');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
+const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
 
 function getNetworkForSymbol(symbol) {
   switch (symbol.toLowerCase()) {
@@ -28,70 +29,6 @@ function getMinDepositForSymbol(symbol) {
   }
 }
 
-// Price cache (30 seconds expiration)
-let priceCache = null;
-let priceCacheExpiry = 0;
-
-async function getCryptoSettings() {
-  try {
-    const { data } = await supabase
-      .from('operational_settings')
-      .select('value')
-      .eq('key', 'crypto')
-      .maybeSingle();
-    return data?.value || {};
-  } catch (err) {
-    logger.warn('Failed to fetch crypto settings:', err);
-    return {};
-  }
-}
-
-async function getResolvedMarketRates(cryptoSettings = {}) {
-  const customPrices = cryptoSettings.customPrices || {};
-  const allCustomValid = ['btc', 'eth', 'usdt'].every((sym) => {
-    const val = Number(customPrices[sym]);
-    return Number.isFinite(val) && val > 0;
-  });
-
-  if (!priceCache || Date.now() > priceCacheExpiry) {
-    try {
-      priceCache = await quidaxService.getLiveRates();
-      priceCacheExpiry = Date.now() + 30000;
-    } catch (err) {
-      if (!allCustomValid && !priceCache) {
-        throw err;
-      }
-      logger.warn('Live crypto rates fetch failed, using cached/admin override rates:', err.message);
-    }
-  }
-
-  const baseRates = {};
-  const meta = {};
-  const sources = {};
-
-  for (const symbol of ['btc', 'eth', 'usdt']) {
-    const override = Number(customPrices[symbol]);
-    const hasOverride = Number.isFinite(override) && override > 0;
-    const marketRate = Number(priceCache?.[symbol]);
-    const resolved = hasOverride ? override : marketRate;
-
-    if (!Number.isFinite(resolved) || resolved <= 0) {
-      throw new Error(`Market rate unavailable for ${symbol.toUpperCase()}`);
-    }
-
-    baseRates[symbol] = resolved;
-    meta[symbol] = priceCache?.meta?.[symbol] || { usd: null, change24h: null };
-    sources[symbol] = hasOverride ? 'admin_override' : (priceCache?.source || 'quidax');
-  }
-
-  return {
-    baseRates,
-    meta,
-    sources,
-    lastUpdated: new Date(Math.max(0, priceCacheExpiry - 30000) || Date.now()).toISOString()
-  };
-}
-
 const MAX_CRYPTO_TRADE_NGN = Number(process.env.MAX_CRYPTO_TRADE_NGN) || 5000000;
 
 async function getTradeRates() {
@@ -109,13 +46,14 @@ router.get('/assets', auth, async (req, res) => {
   try {
     const { data: wallet, error } = await supabase
       .from('wallets')
-      .select('crypto_balances')
+      .select('crypto_balances, locked_crypto_balances')
       .eq('user_id', req.user.id)
       .maybeSingle();
 
     if (error) throw error;
 
     const dbBalances = wallet?.crypto_balances || [];
+    const lockedBalances = wallet?.locked_crypto_balances || [];
     
     // Supported Nadi assets
     const supportedAssets = [
@@ -127,9 +65,11 @@ router.get('/assets', auth, async (req, res) => {
     // Merge database balances into assets
     const assets = supportedAssets.map(asset => {
       const matching = dbBalances.find(b => b.symbol.toLowerCase() === asset.symbol.toLowerCase());
+      const lockedMatch = lockedBalances.find(b => b.symbol.toLowerCase() === asset.symbol.toLowerCase());
       return {
         ...asset,
-        balance: matching ? parseFloat(matching.balance) : 0.00
+        balance: matching ? parseFloat(matching.balance) : 0.00,
+        lockedBalance: lockedMatch ? parseFloat(lockedMatch.balance) : 0.00
       };
     });
 

@@ -6,6 +6,7 @@ import {
   Receipt, 
   Gift, 
   TrendingUp, 
+  Landmark,
   Fuel, 
   History, 
   Settings, 
@@ -30,12 +31,13 @@ import { DeliveryTab } from '@/components/dashboard/DeliveryTab';
 import { UtilitiesTab } from '@/components/dashboard/UtilitiesTab';
 import { GiftCardsTab } from '@/components/dashboard/GiftCardsTab';
 import { CryptoTab } from '@/components/dashboard/CryptoTab';
+import { LoansTab } from '@/components/dashboard/LoansTab';
 import { FuelTab } from '@/components/dashboard/FuelTab';
 import { HistoryTab } from '@/components/dashboard/HistoryTab';
 import { SettingsTab } from '@/components/dashboard/SettingsTab';
 import { LiveChatWidget } from '@/components/LiveChatWidget';
 
-type TabType = 'overview' | 'wallet' | 'delivery' | 'utilities' | 'giftcards' | 'crypto' | 'fuel' | 'history' | 'settings';
+type TabType = 'overview' | 'wallet' | 'delivery' | 'utilities' | 'giftcards' | 'crypto' | 'loans' | 'fuel' | 'history' | 'settings';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -153,6 +155,7 @@ const Dashboard = () => {
     { id: 'utilities', label: 'Pay Bills', icon: Receipt },
     { id: 'giftcards', label: 'Gift Cards', icon: Gift },
     { id: 'crypto', label: 'Crypto', icon: TrendingUp },
+    { id: 'loans', label: 'Crypto Loans', icon: Landmark },
     { id: 'fuel', label: 'Fuel & Gas', icon: Fuel },
     { id: 'history', label: 'History', icon: History },
     { id: 'settings', label: 'Settings', icon: Settings },
@@ -420,6 +423,7 @@ const Dashboard = () => {
           {activeTab === 'crypto' && (
             <CryptoTab cryptoBalance={defaultCryptoBalance} />
           )}
+          {activeTab === 'loans' && <LoansTab key={`loans-${realtimeTick}`} />}
           {activeTab === 'fuel' && <FuelTab />}
           {activeTab === 'history' && <HistoryTab key={`history-${realtimeTick}`} initialSearch={searchQuery} />}
           {activeTab === 'settings' && <SettingsTab user={user} />}

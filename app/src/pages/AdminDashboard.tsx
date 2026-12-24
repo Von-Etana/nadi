@@ -10,6 +10,7 @@ import {
   Gift,
   Headphones,
   History,
+  Landmark,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -73,9 +74,10 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { adminApi } from '@/services/api';
+import { AdminLoansPanel } from '@/components/admin/AdminLoansPanel';
 import { supabase } from '@/lib/supabase';
 
-type AdminTab = 'dashboard' | 'operations' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
+type AdminTab = 'dashboard' | 'operations' | 'loans' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
 type ManualModule = 'giftcards' | 'logistics' | 'fuel';
 type UserSummary = {
   first_name?: string;
@@ -444,6 +446,7 @@ const AdminDashboard = () => {
   const tabs = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'operations', label: 'Operations', icon: Package },
+    { id: 'loans', label: 'Crypto Loans', icon: Landmark },
     { id: 'support', label: 'Support', icon: Headphones },
     { id: 'giftcards', label: 'Gift Cards', icon: Gift },
     { id: 'delivery', label: 'Delivery', icon: Truck },
@@ -1830,6 +1833,10 @@ const AdminDashboard = () => {
                     </Card>
                   </div>
                 </div>
+              )}
+
+              {activeTab === 'loans' && (
+                <AdminLoansPanel isSuperAdmin={user?.role === 'super_admin'} />
               )}
 
               {activeTab === 'settings' && (

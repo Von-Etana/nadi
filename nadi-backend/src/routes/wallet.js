@@ -46,7 +46,8 @@ router.get('/balance', auth, async (req, res) => {
           balance: parseFloat(wallet.naira_balance),
           ledgerBalance: parseFloat(wallet.naira_ledger_balance)
         },
-        crypto: wallet.crypto_balances || []
+        crypto: wallet.crypto_balances || [],
+        lockedCrypto: wallet.locked_crypto_balances || []
       }
     });
   } catch (error) {

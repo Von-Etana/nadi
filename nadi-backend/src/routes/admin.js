@@ -5,6 +5,14 @@ const supabase = require('../utils/supabase');
 const { auth, authorize } = require('../middleware/auth');
 const { createNotification, sendBulkNotifications } = require('../services/notification');
 const logger = require('../utils/logger');
+const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
+const {
+  DEFAULT_LOAN_SETTINGS,
+  normalizeLoanSettings,
+  validateLoanSettingsInput,
+  getLoanSettings,
+  enrichLoanWithLiveMetrics
+} = require('../services/loanMonitor');
 
 async function logAdminAction(req, action, targetType, targetId, details = {}) {
   try {
@@ -55,7 +63,8 @@ const DEFAULT_OPERATIONAL_SETTINGS = {
     registrationEnabled: true,
     minTransferAmount: 100,
     maxTransferAmount: 5000000
-  }
+  },
+  loans: { ...DEFAULT_LOAN_SETTINGS }
 };
 
 async function readOperationalSettings() {
@@ -1590,8 +1599,16 @@ router.put('/settings', authorize('super_admin'), async (req, res) => {
     if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
       return res.status(400).json({ success: false, message: 'Invalid settings payload' });
     }
+    if (updates.loans && typeof updates.loans === 'object' && !Array.isArray(updates.loans)) {
+      const loanErrors = validateLoanSettingsInput(updates.loans);
+      if (loanErrors.length > 0) {
+        return res.status(400).json({ success: false, message: loanErrors[0], errors: loanErrors });
+      }
+      updates.loans = normalizeLoanSettings(updates.loans);
+    }
+
     const entries = Object.entries(updates)
-      .filter(([key, value]) => ['platform', 'fuel', 'giftcards', 'crypto'].includes(key) && value && typeof value === 'object' && !Array.isArray(value))
+      .filter(([key, value]) => ['platform', 'fuel', 'giftcards', 'crypto', 'loans'].includes(key) && value && typeof value === 'object' && !Array.isArray(value))
       .map(([key, value]) => ({
         key,
         value,
@@ -1760,6 +1777,246 @@ router.get('/audit-logs', async (req, res) => {
   } catch (error) {
     logger.error('Get audit logs error:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch audit logs' });
+  }
+});
+
+// ==========================================
+// Crypto Loan Management (Admin)
+// ==========================================
+
+// @route   GET /api/v1/admin/loans
+// @desc    List all crypto loans with live LTV/health metrics and KPI summary
+// @access  Admin
+router.get('/loans', async (req, res) => {
+  try {
+    const statusFilter = String(req.query.status || 'all').trim();
+    const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 100));
+
+    let query = supabase
+      .from('crypto_loans')
+      .select('*, user:users!crypto_loans_user_id_fkey(id, first_name, last_name, email, phone, kyc_status)')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (statusFilter && !['all', 'at_risk'].includes(statusFilter)) {
+      query = query.eq('status', statusFilter);
+    }
+
+    const [settings, loansRes] = await Promise.all([getLoanSettings(), query]);
+    if (loansRes.error) throw loansRes.error;
+
+    const rawLoans = loansRes.data || [];
+    let baseRates = {};
+    if (rawLoans.some((l) => l.status === 'active' || l.status === 'pending_approval')) {
+      try {
+        const cryptoSettings = await getCryptoSettings();
+        const resolved = await getResolvedMarketRates(cryptoSettings);
+        baseRates = resolved.baseRates;
+      } catch (err) {
+        logger.warn('Admin loans: could not fetch live crypto rates:', err.message);
+      }
+    }
+
+    let loans = rawLoans.map((loan) => enrichLoanWithLiveMetrics(loan, baseRates, settings));
+    if (statusFilter === 'at_risk') {
+      loans = loans.filter((l) => l.status === 'active' && (l.healthStatus === 'margin_call' || l.healthStatus === 'liquidatable'));
+    }
+
+    const repaidCount = loans.filter((l) => l.status === 'repaid').length;
+    const liquidatedCount = loans.filter((l) => l.status === 'liquidated').length;
+    const closedCount = repaidCount + liquidatedCount;
+
+    const summary = {
+      totalCount: loans.length,
+      pendingCount: loans.filter((l) => l.status === 'pending_approval').length,
+      activeCount: loans.filter((l) => l.status === 'active').length,
+      atRiskCount: loans.filter((l) => l.status === 'active' && (l.healthStatus === 'margin_call' || l.healthStatus === 'liquidatable')).length,
+      totalActivePrincipalNgn: loans
+        .filter((l) => l.status === 'active')
+        .reduce((sum, l) => sum + Number(l.principal_ngn || 0), 0),
+      totalOutstandingNgn: loans
+        .filter((l) => l.status === 'active')
+        .reduce((sum, l) => sum + Number(l.remainingBalanceNgn || 0), 0),
+      totalLockedCollateralNgn: loans
+        .filter((l) => l.status === 'active' || l.status === 'pending_approval')
+        .reduce((sum, l) => sum + Number(l.currentCollateralValueNgn || 0), 0),
+      totalInterestEarnedNgn: loans
+        .filter((l) => l.status === 'repaid')
+        .reduce((sum, l) => sum + Number(l.interest_ngn || 0) + Number(l.late_penalty_paid_ngn || 0), 0),
+      totalLiquidationFeesNgn: loans
+        .filter((l) => l.status === 'liquidated')
+        .reduce((sum, l) => sum + Number(l.liquidation_fee_ngn || 0), 0),
+      repaymentRatePercent: closedCount > 0 ? Math.round((repaidCount / closedCount) * 100) : 100
+    };
+
+    res.json({ success: true, loans, summary, settings });
+  } catch (error) {
+    logger.error('Admin get loans error:', error);
+    res.status(500).json({ success: false, message: 'Failed to fetch crypto loans' });
+  }
+});
+
+// @route   POST /api/v1/admin/loans/:id/approve
+// @desc    Approve a pending crypto loan and disburse NGN to borrower's wallet
+// @access  Admin
+router.post('/loans/:id/approve', async (req, res) => {
+  try {
+    const note = normalizeAdminText(req.body?.note) || 'Approved by admin';
+    const txRef = adminReference('LND');
+
+    const { data: rpcResult, error: rpcError } = await supabase.rpc('approve_crypto_loan', {
+      p_loan_id: req.params.id,
+      p_admin_id: req.user.id,
+      p_note: note,
+      p_tx_ref: txRef
+    });
+
+    if (rpcError) {
+      return res.status(400).json({ success: false, message: rpcError.message || 'Failed to approve loan' });
+    }
+
+    const loan = rpcResult.loan;
+    void logAdminAction(req, 'loan.approve', 'crypto_loan', loan.id, {
+      reference: loan.reference,
+      principalNgn: loan.principal_ngn,
+      note
+    });
+
+    void createNotification(loan.user_id, {
+      type: 'loan_disbursed',
+      title: 'Crypto Loan Approved!',
+      message: `Your loan ${loan.reference} for ₦${Number(loan.principal_ngn).toLocaleString()} has been approved and credited to your Naira wallet.`,
+      channels: { inApp: true, email: true, sms: false, push: true },
+      relatedTo: { type: 'crypto_loan', id: loan.id }
+    });
+
+    res.json({ success: true, message: 'Loan approved and disbursed.', loan });
+  } catch (error) {
+    logger.error('Admin approve loan error:', error);
+    res.status(500).json({ success: false, message: 'Failed to approve loan' });
+  }
+});
+
+// @route   POST /api/v1/admin/loans/:id/reject
+// @desc    Reject a pending crypto loan and unlock collateral back to borrower
+// @access  Admin
+router.post('/loans/:id/reject', async (req, res) => {
+  try {
+    const reason = normalizeAdminText(req.body?.reason) || 'Rejected by admin';
+
+    const { data: rpcResult, error: rpcError } = await supabase.rpc('reject_or_cancel_crypto_loan', {
+      p_loan_id: req.params.id,
+      p_actor_id: req.user.id,
+      p_target_status: 'rejected',
+      p_reason: reason
+    });
+
+    if (rpcError) {
+      return res.status(400).json({ success: false, message: rpcError.message || 'Failed to reject loan' });
+    }
+
+    const loan = rpcResult.loan;
+    void logAdminAction(req, 'loan.reject', 'crypto_loan', loan.id, {
+      reference: loan.reference,
+      reason
+    });
+
+    void createNotification(loan.user_id, {
+      type: 'loan_rejected',
+      title: 'Loan Request Rejected',
+      message: `Your loan request ${loan.reference} was rejected (${reason}). Your ${loan.collateral_amount} ${String(loan.collateral_symbol).toUpperCase()} collateral has been unlocked.`,
+      channels: { inApp: true, email: true, sms: false, push: true },
+      relatedTo: { type: 'crypto_loan', id: loan.id }
+    });
+
+    res.json({ success: true, message: 'Loan rejected and collateral unlocked.', loan });
+  } catch (error) {
+    logger.error('Admin reject loan error:', error);
+    res.status(500).json({ success: false, message: 'Failed to reject loan' });
+  }
+});
+
+// @route   POST /api/v1/admin/loans/:id/liquidate
+// @desc    Liquidate an overdue or underwater active crypto loan
+// @access  Admin
+router.post('/loans/:id/liquidate', async (req, res) => {
+  try {
+    const reason = normalizeAdminText(req.body?.reason) || 'Liquidation threshold breached';
+    const force = req.body?.force === true;
+
+    const { data: existingLoan, error: fetchError } = await supabase
+      .from('crypto_loans')
+      .select('*')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (fetchError || !existingLoan) {
+      return res.status(404).json({ success: false, message: 'Loan not found' });
+    }
+    if (existingLoan.status !== 'active') {
+      return res.status(400).json({ success: false, message: 'Only active loans can be liquidated' });
+    }
+
+    const [settings, cryptoSettings] = await Promise.all([getLoanSettings(), getCryptoSettings()]);
+    const { baseRates } = await getResolvedMarketRates(cryptoSettings);
+    const enriched = enrichLoanWithLiveMetrics(existingLoan, baseRates, settings);
+
+    if (!force && enriched.healthStatus !== 'liquidatable') {
+      return res.status(400).json({
+        success: false,
+        message: `Loan is not yet eligible for liquidation (current LTV: ${enriched.currentLtvPercent}%, threshold: ${settings.liquidationLtvPercent}%, overdue: ${enriched.isOverdue ? 'yes' : 'no'}).`
+      });
+    }
+
+    const txRef = adminReference('LNL');
+    const { data: rpcResult, error: rpcError } = await supabase.rpc('liquidate_crypto_loan', {
+      p_loan_id: existingLoan.id,
+      p_admin_id: req.user.id,
+      p_reason: reason,
+      p_liquidation_price_ngn: enriched.currentCollateralPriceNgn,
+      p_tx_ref: txRef,
+      p_liquidation_fee_percent: settings.liquidationFeePercent ?? 0
+    });
+
+    if (rpcError) {
+      return res.status(400).json({ success: false, message: rpcError.message || 'Failed to liquidate loan' });
+    }
+
+    const loan = rpcResult.loan;
+    const feeNgn = Number(rpcResult.liquidation_fee_ngn || 0);
+    const surplusNgn = Number(rpcResult.surplus_refunded_ngn || 0);
+    void logAdminAction(req, 'loan.liquidate', 'crypto_loan', loan.id, {
+      reference: loan.reference,
+      reason,
+      currentLtvPercent: enriched.currentLtvPercent,
+      liquidationPriceNgn: enriched.currentCollateralPriceNgn,
+      liquidationFeeNgn: feeNgn,
+      surplusRefundedNgn: surplusNgn
+    });
+
+    void createNotification(loan.user_id, {
+      type: 'loan_liquidated',
+      title: 'Loan Collateral Liquidated',
+      message: surplusNgn > 0
+        ? `Your loan ${loan.reference} collateral (${loan.collateral_amount} ${String(loan.collateral_symbol).toUpperCase()}) was liquidated (${reason}). After debt & ₦${feeNgn.toLocaleString()} fee, ₦${surplusNgn.toLocaleString()} surplus was refunded to your Naira wallet.`
+        : `Your loan ${loan.reference} collateral (${loan.collateral_amount} ${String(loan.collateral_symbol).toUpperCase()}) has been liquidated due to: ${reason}.`,
+      priority: 'urgent',
+      channels: { inApp: true, email: true, sms: false, push: true },
+      relatedTo: { type: 'crypto_loan', id: loan.id }
+    });
+
+    res.json({
+      success: true,
+      message: surplusNgn > 0
+        ? `Loan liquidated. Surplus of ₦${surplusNgn.toLocaleString()} refunded to borrower.`
+        : 'Loan liquidated successfully.',
+      loan,
+      liquidationFeeNgn: feeNgn,
+      surplusRefundedNgn: surplusNgn
+    });
+  } catch (error) {
+    logger.error('Admin liquidate loan error:', error);
+    res.status(500).json({ success: false, message: 'Failed to liquidate loan' });
   }
 });
 

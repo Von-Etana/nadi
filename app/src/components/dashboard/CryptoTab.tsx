@@ -82,9 +82,9 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [actionLoading, setActionLoading] = useState(false);
 
   const cryptos = [
-    { id: 'btc', name: 'Bitcoin', symbol: 'BTC', price: prices.btc, change: priceChanges.btc, balance: assets.find(a => a.symbol === 'btc')?.balance ?? initialCryptoBalance },
-    { id: 'eth', name: 'Ethereum', symbol: 'ETH', price: prices.eth, change: priceChanges.eth, balance: assets.find(a => a.symbol === 'eth')?.balance || 0 },
-    { id: 'usdt', name: 'Tether', symbol: 'USDT', price: prices.usdt, change: priceChanges.usdt, balance: assets.find(a => a.symbol === 'usdt')?.balance || 0 },
+    { id: 'btc', name: 'Bitcoin', symbol: 'BTC', price: prices.btc, change: priceChanges.btc, balance: assets.find(a => a.symbol === 'btc')?.balance ?? initialCryptoBalance, lockedBalance: assets.find(a => a.symbol === 'btc')?.lockedBalance || 0 },
+    { id: 'eth', name: 'Ethereum', symbol: 'ETH', price: prices.eth, change: priceChanges.eth, balance: assets.find(a => a.symbol === 'eth')?.balance || 0, lockedBalance: assets.find(a => a.symbol === 'eth')?.lockedBalance || 0 },
+    { id: 'usdt', name: 'Tether', symbol: 'USDT', price: prices.usdt, change: priceChanges.usdt, balance: assets.find(a => a.symbol === 'usdt')?.balance || 0, lockedBalance: assets.find(a => a.symbol === 'usdt')?.lockedBalance || 0 },
   ];
 
   const fetchCryptoData = async () => {
@@ -365,7 +365,12 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                     </div>
                     <div>
                       <p className="font-semibold text-[#1a1a1a] text-sm">{crypto.name}</p>
-                      <p className="text-xs text-[#999]">{crypto.balance.toFixed(4)} {crypto.symbol}</p>
+                      <p className="text-xs text-[#999]">{crypto.balance.toFixed(4)} {crypto.symbol} available</p>
+                      {crypto.lockedBalance > 0 && (
+                        <p className="text-[11px] text-amber-700 font-medium">
+                          {crypto.lockedBalance.toFixed(4)} {crypto.symbol} locked (loan collateral)
+                        </p>
+                      )}
                       {hasPrices && (
                         <p className="text-[11px] text-[#666] font-medium mt-0.5">
                           1 {crypto.symbol} = ₦{Math.round(crypto.price).toLocaleString()}

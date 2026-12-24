@@ -26,6 +26,7 @@ const walletRoutes = require('./routes/wallet');
 const utilitiesRoutes = require('./routes/utilities');
 const giftcardRoutes = require('./routes/giftcards');
 const cryptoRoutes = require('./routes/crypto');
+const loansRoutes = require('./routes/loans');
 const logisticsRoutes = require('./routes/logistics');
 const fuelRoutes = require('./routes/fuel');
 const notificationRoutes = require('./routes/notifications');
@@ -174,6 +175,7 @@ const financialLimiter = rateLimit({
 });
 app.use('/api/v1/wallet/transfer', financialLimiter);
 app.use('/api/v1/wallet/withdraw', financialLimiter);
+app.use('/api/v1/loans', financialLimiter);
 
 // ==============================
 // Maintenance Mode Guardrail (15s cache)
@@ -212,6 +214,7 @@ app.use('/api/v1/wallet', maintenanceGuard, walletRoutes);
 app.use('/api/v1/utilities', maintenanceGuard, utilitiesRoutes);
 app.use('/api/v1/giftcards', maintenanceGuard, giftcardRoutes);
 app.use('/api/v1/crypto', maintenanceGuard, cryptoRoutes);
+app.use('/api/v1/loans', maintenanceGuard, loansRoutes);
 app.use('/api/v1/logistics', maintenanceGuard, logisticsRoutes);
 app.use('/api/v1/fuel', maintenanceGuard, fuelRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
@@ -266,6 +269,7 @@ app.get('/api/docs', (req, res) => {
       utilities: '/api/v1/utilities',
       giftcards: '/api/v1/giftcards',
       crypto: '/api/v1/crypto',
+      loans: '/api/v1/loans',
       logistics: '/api/v1/logistics',
       fuel: '/api/v1/fuel',
       notifications: '/api/v1/notifications',
@@ -369,6 +373,8 @@ app.set('io', io);
 const PORT = process.env.PORT || 5000;
 let reconciliationInterval = null;
 let reconciliationRunning = false;
+let loanMonitorInterval = null;
+let loanMonitorRunning = false;
 
 server.listen(PORT, () => {
   logger.info(`🚀 Server running on port ${PORT}`);
@@ -392,6 +398,25 @@ server.listen(PORT, () => {
       reconciliationInterval.unref();
     }
   }
+
+  if (process.env.DISABLE_LOAN_MONITOR_CRON !== 'true') {
+    const { checkLoanMarginCalls } = require('./services/loanMonitor');
+    const loanIntervalMs = Math.max(60000, Number(process.env.LOAN_MONITOR_INTERVAL_MS) || 5 * 60 * 1000);
+    loanMonitorInterval = setInterval(async () => {
+      if (loanMonitorRunning) return;
+      loanMonitorRunning = true;
+      try {
+        await checkLoanMarginCalls({ io });
+      } catch (err) {
+        logger.warn('Background loan margin monitor failed:', err.message);
+      } finally {
+        loanMonitorRunning = false;
+      }
+    }, loanIntervalMs);
+    if (typeof loanMonitorInterval.unref === 'function') {
+      loanMonitorInterval.unref();
+    }
+  }
 });
 
 // ==============================
@@ -402,6 +427,10 @@ const gracefulShutdown = async (signal) => {
   if (reconciliationInterval) {
     clearInterval(reconciliationInterval);
     reconciliationInterval = null;
+  }
+  if (loanMonitorInterval) {
+    clearInterval(loanMonitorInterval);
+    loanMonitorInterval = null;
   }
   
   // Stop accepting new connections
