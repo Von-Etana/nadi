@@ -25,11 +25,11 @@ function escapeHtml(str) {
 // Email templates — all user data is HTML-escaped
 const templates = {
   'email-verification': (data) => ({
-    subject: 'Verify Your Email - Nadi Digital Service',
+    subject: 'Verify Your Email - Kerma',
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <div style="background: linear-gradient(135deg, #ea580c, #f97316); padding: 30px; text-align: center;">
-          <h1 style="color: white; margin: 0;">Nadi Digital Service</h1>
+          <h1 style="color: white; margin: 0;">Kerma</h1>
         </div>
         <div style="padding: 30px; background: #f9f9f9;">
           <h2 style="color: #333;">Hello ${escapeHtml(data.name)},</h2>
@@ -41,18 +41,18 @@ const templates = {
           <p style="color: #999; font-size: 14px;">This link will expire in 24 hours.</p>
         </div>
         <div style="padding: 20px; text-align: center; background: #333; color: #999; font-size: 12px;">
-          <p>&copy; ${new Date().getFullYear()} Nadi Digital Service. All rights reserved.</p>
+          <p>&copy; ${new Date().getFullYear()} Kerma. All rights reserved.</p>
         </div>
       </div>
     `
   }),
 
   'password-reset': (data) => ({
-    subject: 'Password Reset - Nadi Digital Service',
+    subject: 'Password Reset - Kerma',
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <div style="background: linear-gradient(135deg, #ea580c, #f97316); padding: 30px; text-align: center;">
-          <h1 style="color: white; margin: 0;">Nadi Digital Service</h1>
+          <h1 style="color: white; margin: 0;">Kerma</h1>
         </div>
         <div style="padding: 30px; background: #f9f9f9;">
           <h2 style="color: #333;">Hello ${escapeHtml(data.name)},</h2>
@@ -64,18 +64,18 @@ const templates = {
           <p style="color: #999; font-size: 14px;">If you didn't request this, please ignore this email.</p>
         </div>
         <div style="padding: 20px; text-align: center; background: #333; color: #999; font-size: 12px;">
-          <p>&copy; ${new Date().getFullYear()} Nadi Digital Service. All rights reserved.</p>
+          <p>&copy; ${new Date().getFullYear()} Kerma. All rights reserved.</p>
         </div>
       </div>
     `
   }),
 
   'password-changed': (data) => ({
-    subject: 'Password Changed - Nadi Digital Service',
+    subject: 'Password Changed - Kerma',
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <div style="background: linear-gradient(135deg, #ea580c, #f97316); padding: 30px; text-align: center;">
-          <h1 style="color: white; margin: 0;">Nadi Digital Service</h1>
+          <h1 style="color: white; margin: 0;">Kerma</h1>
         </div>
         <div style="padding: 30px; background: #f9f9f9;">
           <h2 style="color: #333;">Hello ${escapeHtml(data.name)},</h2>
@@ -83,7 +83,7 @@ const templates = {
           <p style="color: #666; font-size: 16px;">If you didn't make this change, please contact our support team immediately.</p>
         </div>
         <div style="padding: 20px; text-align: center; background: #333; color: #999; font-size: 12px;">
-          <p>&copy; ${new Date().getFullYear()} Nadi Digital Service. All rights reserved.</p>
+          <p>&copy; ${new Date().getFullYear()} Kerma. All rights reserved.</p>
         </div>
       </div>
     `
@@ -94,14 +94,14 @@ const templates = {
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <div style="background: linear-gradient(135deg, #ea580c, #f97316); padding: 30px; text-align: center;">
-          <h1 style="color: white; margin: 0;">Nadi Digital Service</h1>
+          <h1 style="color: white; margin: 0;">Kerma</h1>
         </div>
         <div style="padding: 30px; background: #f9f9f9;">
           <h2 style="color: #333;">${escapeHtml(data.title)}</h2>
           <p style="color: #666; font-size: 16px;">${escapeHtml(data.message)}</p>
         </div>
         <div style="padding: 20px; text-align: center; background: #333; color: #999; font-size: 12px;">
-          <p>&copy; ${new Date().getFullYear()} Nadi Digital Service. All rights reserved.</p>
+          <p>&copy; ${new Date().getFullYear()} Kerma. All rights reserved.</p>
         </div>
       </div>
     `

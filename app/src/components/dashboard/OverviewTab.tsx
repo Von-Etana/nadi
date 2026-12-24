@@ -291,7 +291,7 @@ export const OverviewTab = ({
             <Gift className="w-3.5 h-3.5" />
             <span>Referral Program</span>
           </div>
-          <h4 className="text-lg font-bold">Invite Friends to Nadi</h4>
+          <h4 className="text-lg font-bold">Invite Friends to Kerma</h4>
           <p className="text-xs text-orange-100 max-w-md">
             Share your personal referral link with friends.
           </p>

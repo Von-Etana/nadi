@@ -96,10 +96,10 @@ const Login = () => {
           {/* Logo */}
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl overflow-hidden mb-4">
-              <img src="/logo.jpg" alt="Nadi Digital Service" className="w-full h-full object-cover" />
+              <img src="/logo.jpg" alt="Kerma" className="w-full h-full object-cover" />
             </div>
             <h1 className="text-2xl font-bold text-[#1a1a1a]">Welcome Back</h1>
-            <p className="text-[#666] mt-1">Login to your Nadi Digital account</p>
+            <p className="text-[#666] mt-1">Login to your Kerma account</p>
           </div>
 
           {/* Error Alert */}

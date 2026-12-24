@@ -87,7 +87,7 @@ export const LiveChatWidget: React.FC = () => {
             setMessages(payload.new.replies);
             if (!isOpen) {
               setUnreadCount((c) => c + 1);
-              toast.info('New message from Nadi Support');
+              toast.info('New message from Kerma Support');
             }
           }
         }
@@ -148,7 +148,7 @@ export const LiveChatWidget: React.FC = () => {
                 <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-400 border-2 border-orange-600 rounded-full" />
               </div>
               <div>
-                <h3 className="font-bold text-sm leading-tight">Nadi Live Helpdesk</h3>
+                <h3 className="font-bold text-sm leading-tight">Kerma Live Helpdesk</h3>
                 <p className="text-[11px] text-orange-100 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse" />
                   Online · Instant smart support
@@ -218,7 +218,7 @@ export const LiveChatWidget: React.FC = () => {
                       {!isUser && (
                         <p className="text-[10px] font-bold text-orange-600 mb-0.5 flex items-center gap-1">
                           <Sparkles className="h-2.5 w-2.5" />
-                          {msg.authorName || 'Nadi Assistant'}
+                          {msg.authorName || 'Kerma Assistant'}
                         </p>
                       )}
                       <p className="leading-relaxed whitespace-pre-wrap">{msg.message}</p>

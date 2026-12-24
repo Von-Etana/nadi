@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { 
   Package, 
   Search, 
-  MapPin, 
   User, 
   Phone, 
   FileText, 
@@ -22,6 +21,7 @@ import { Input } from '@/components/ui/input';
 import { logisticsApi, cryptoApi } from '@/services/api';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
+import { DeliveryAddressInput } from './DeliveryAddressInput';
 
 export const DeliveryTab = () => {
   const {
@@ -64,6 +64,8 @@ export const DeliveryTab = () => {
   // User Shipments History
   const [shipments, setShipments] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const savedPickupAddresses = [...new Set(shipments.map((shipment) => shipment.pickup?.address).filter((address): address is string => typeof address === 'string' && address.length > 0))];
+  const savedDeliveryAddresses = [...new Set(shipments.map((shipment) => shipment.delivery?.address).filter((address): address is string => typeof address === 'string' && address.length > 0))];
 
   // Fetch past shipments
   const fetchShipments = async () => {
@@ -81,7 +83,7 @@ export const DeliveryTab = () => {
   };
 
   useEffect(() => {
-    if (activeSubTab === 'history') {
+    if (activeSubTab === 'history' || activeSubTab === 'ship') {
       fetchShipments();
     }
   }, [activeSubTab]);
@@ -315,7 +317,7 @@ export const DeliveryTab = () => {
           <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
             <div>
               <label className="text-sm font-bold text-[#1a1a1a]">Enter Delivery Reference</label>
-              <p className="text-xs text-[#999]">Search delivery by Nadi logistics order reference code</p>
+              <p className="text-xs text-[#999]">Search delivery by Kerma logistics order reference code</p>
             </div>
             <form onSubmit={handleTrack} className="flex gap-3">
               <div className="relative flex-1">
@@ -513,43 +515,10 @@ export const DeliveryTab = () => {
 
           <form onSubmit={handleCreateShipment} className="space-y-4">
             <div className="grid md:grid-cols-2 gap-4">
-              {/* Pickup Address */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#1a1a1a] flex justify-between">
-                  <span>Pickup Address / location</span>
-                  <span className="text-[10px] text-[#ea580c] font-normal">Supports what3words (e.g. word.word.word)</span>
-                </label>
-                <div className="relative">
-                  <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#999]" />
-                  <Input
-                    type="text"
-                    placeholder="Enter pickup address or ///three.words.location"
-                    value={pickupAddress}
-                    onChange={(e) => setPickupAddress(e.target.value)}
-                    className="pl-9 h-12 rounded-xl border-[#e2e2e2]"
-                    required
-                  />
-                </div>
-              </div>
-
-              {/* Delivery Address */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#1a1a1a] flex justify-between">
-                  <span>Delivery Destination</span>
-                  <span className="text-[10px] text-[#ea580c] font-normal">Supports what3words (e.g. word.word.word)</span>
-                </label>
-                <div className="relative">
-                  <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#999]" />
-                  <Input
-                    type="text"
-                    placeholder="Enter delivery address or ///three.words.location"
-                    value={deliveryAddress}
-                    onChange={(e) => setDeliveryAddress(e.target.value)}
-                    className="pl-9 h-12 rounded-xl border-[#e2e2e2]"
-                    required
-                  />
-                </div>
-              </div>
+              <DeliveryAddressInput label="Pickup Address / location" placeholder="Enter pickup address or ///three.words.location"
+                value={pickupAddress} onChange={setPickupAddress} savedAddresses={savedPickupAddresses} />
+              <DeliveryAddressInput label="Delivery Destination" placeholder="Enter delivery address or ///three.words.location"
+                value={deliveryAddress} onChange={setDeliveryAddress} savedAddresses={savedDeliveryAddresses} />
             </div>
 
             <div className="grid md:grid-cols-2 gap-4">

@@ -228,7 +228,7 @@ app.use('/api/v1/webhooks', webhookRoutes);
 app.get('/', (req, res) => {
   res.status(200).json({
     success: true,
-    message: 'Nadi Digital Service Backend API is running successfully.',
+    message: 'Kerma Backend API is running successfully.',
     timestamp: new Date().toISOString(),
     health: '/health',
     docs: '/api/docs'

@@ -52,10 +52,10 @@ const Footer = () => {
             {/* Logo */}
             <a href="#home" className="flex items-center gap-3 mb-6">
               <div className="w-14 h-14 rounded-xl overflow-hidden">
-                <img src="/logo.jpg" alt="Nadi Digital Service" className="w-full h-full object-cover" />
+                <img src="/logo.jpg" alt="Kerma" className="w-full h-full object-cover" />
               </div>
               <div className="flex flex-col">
-                <span className="text-xl font-bold text-white leading-tight">Nadi</span>
+                <span className="text-xl font-bold text-white leading-tight">Kerma</span>
                 <span className="text-xs text-[#ea580c] font-medium -mt-1">Digital Service</span>
               </div>
             </a>
@@ -172,14 +172,14 @@ const Footer = () => {
         {/* Bottom Bar */}
         <div className="mt-16 pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-gray-400 text-sm">
-            © {new Date().getFullYear()} Nadi Digital Service. All rights reserved.
+            © {new Date().getFullYear()} Kerma. All rights reserved.
           </p>
           <div className="flex items-center gap-6">
             <span className="text-gray-400 text-sm flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
               All systems operational
             </span>
-            <span className="text-gray-500 text-sm">Nadi Digital Service</span>
+            <span className="text-gray-500 text-sm">Kerma</span>
           </div>
         </div>
       </div>

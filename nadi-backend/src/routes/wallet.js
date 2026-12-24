@@ -129,7 +129,7 @@ router.get('/virtual-account', auth, async (req, res) => {
               phonenumber: String(req.user.phone || '').replace(/\s+/g, ''),
               firstname: req.user.first_name,
               lastname: req.user.last_name,
-              narration: `Nadi Digital - ${req.user.first_name} ${req.user.last_name}`
+              narration: `Kerma - ${req.user.first_name} ${req.user.last_name}`
             },
             {
               headers: {
@@ -145,7 +145,7 @@ router.get('/virtual-account', auth, async (req, res) => {
             created = {
               bankName: d.bank_name || 'Wema Bank',
               accountNumber: d.account_number,
-              accountName: d.account_name || `Nadi - ${req.user.first_name} ${req.user.last_name}`,
+              accountName: d.account_name || `Kerma - ${req.user.first_name} ${req.user.last_name}`,
               provider: 'flutterwave',
               reference: ref,
               flwRef: d.flw_ref,
@@ -574,7 +574,7 @@ router.post('/withdraw', auth, [
           account_bank: bankCode,
           account_number: accountNumber,
           amount: amount,
-          narration: 'Nadi Wallet withdrawal',
+          narration: 'Kerma Wallet withdrawal',
           currency: 'NGN',
           reference: reference,
           debit_currency: 'NGN'

@@ -120,10 +120,10 @@ const Register = () => {
           {/* Logo */}
           <div className="text-center mb-6">
             <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl overflow-hidden mb-4">
-              <img src="/logo.jpg" alt="Nadi Digital Service" className="w-full h-full object-cover" />
+              <img src="/logo.jpg" alt="Kerma" className="w-full h-full object-cover" />
             </div>
             <h1 className="text-2xl font-bold text-[#1a1a1a]">Create Account</h1>
-            <p className="text-[#666] mt-1">Join Nadi Digital Service today</p>
+            <p className="text-[#666] mt-1">Join Kerma today</p>
           </div>
 
           {/* Progress Steps */}

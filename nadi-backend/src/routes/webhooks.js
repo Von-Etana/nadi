@@ -290,7 +290,7 @@ async function handleChargeCompleted(data, providerName = 'flutterwave') {
             user: claimRes.referrer_id,
             type: 'wallet',
             title: 'Referral Bonus Credited!',
-            message: `You earned ₦${bonusAmount.toLocaleString()} because your referral funded their Nadi wallet.`,
+            message: `You earned ₦${bonusAmount.toLocaleString()} because your referral funded their Kerma wallet.`,
             relatedTo: { table: 'transactions', id: claimRes.tx_id }
           }).catch(() => undefined);
         }

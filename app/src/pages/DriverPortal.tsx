@@ -148,7 +148,7 @@ export const DriverPortal: React.FC = () => {
             <div>
               <h1 className="text-base font-bold leading-tight">Driver & Courier Dispatch</h1>
               <p className="text-xs text-slate-500">
-                {user?.firstName ? `${user.firstName} ${user.lastName || ''}` : user?.email} · Nadi Operations
+                {user?.firstName ? `${user.firstName} ${user.lastName || ''}` : user?.email} · Kerma Operations
               </p>
             </div>
           </div>

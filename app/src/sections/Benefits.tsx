@@ -33,7 +33,7 @@ const Benefits = () => {
     {
       icon: Zap,
       title: 'Lightning Fast',
-      description: 'Send money between Nadi wallets and follow each transaction in your history.',
+      description: 'Send money between Kerma wallets and follow each transaction in your history.',
       color: 'from-yellow-400 to-orange-500',
     },
     {
@@ -85,7 +85,7 @@ const Benefits = () => {
           </span>
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white mb-4 reveal stagger-1">
             Why Choose{' '}
-            <span className="text-gradient">Nadi?</span>
+            <span className="text-gradient">Kerma?</span>
           </h2>
           <p className="text-lg text-gray-400 reveal stagger-2">
             Experience the future of money transfers with our cutting-edge platform designed for the modern world.

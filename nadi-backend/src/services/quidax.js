@@ -377,7 +377,7 @@ class QuidaxService {
         currency: coin,
         amount: amount,
         fund_uid: address,
-        transaction_note: 'Nadi Crypto Withdrawal',
+        transaction_note: 'Kerma Crypto Withdrawal',
         ...(resolvedNetwork ? { network: resolvedNetwork } : {}),
         ...(reference ? { reference } : {})
       };

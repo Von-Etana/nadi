@@ -409,8 +409,8 @@ router.put('/users/:id', async (req, res) => {
         type: 'account',
         title: updates.is_active ? 'Account Activated' : 'Account Deactivated',
         message: updates.is_active
-          ? 'Your Nadi Digital account has been activated.'
-          : 'Your Nadi Digital account has been deactivated by administrator.',
+          ? 'Your Kerma account has been activated.'
+          : 'Your Kerma account has been deactivated by administrator.',
         relatedTo: { table: 'users', id: user.id }
       }).catch(err => logger.error('User status update notification error:', err));
     }

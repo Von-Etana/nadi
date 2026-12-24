@@ -604,7 +604,7 @@ router.post('/change-password', auth, [
     // Send email notification (SendGrid)
     await sendEmail({
       to: req.user.email,
-      subject: 'Password Changed - Nadi Digital Service',
+      subject: 'Password Changed - Kerma',
       template: 'password-changed',
       data: { name: req.user.first_name }
     });
@@ -751,18 +751,18 @@ router.post('/transaction-pin/reset-request', auth, async (req, res) => {
     // Send OTP via Email & SMS
     const delivery = [sendEmail({
       to: req.user.email,
-      subject: 'Transaction PIN Reset OTP - Nadi Digital',
+      subject: 'Transaction PIN Reset OTP - Kerma',
       template: 'notification',
       data: {
         title: 'Transaction PIN Reset Request',
-        message: `Your one-time authorization code to reset your Nadi Transaction PIN is: ${otp}. Valid for 10 minutes. Do not share this code with anyone.`
+        message: `Your one-time authorization code to reset your Kerma Transaction PIN is: ${otp}. Valid for 10 minutes. Do not share this code with anyone.`
       }
     })];
 
     if (userProfile?.phone) {
       delivery.push(sendSMS({
         to: userProfile.phone,
-        message: `Your Nadi Transaction PIN Reset code is: ${otp}. Valid for 10 mins.`
+        message: `Your Kerma Transaction PIN Reset code is: ${otp}. Valid for 10 mins.`
       }));
     }
     const results = await Promise.allSettled(delivery);
@@ -815,7 +815,7 @@ router.post('/2fa/setup', auth, async (req, res) => {
     }
     // Generate secret
     const secret = speakeasy.generateSecret({
-      name: `Nadi Digital (${req.user.email})`
+      name: `Kerma (${req.user.email})`
     });
 
     // Generate QR code

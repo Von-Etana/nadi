@@ -142,7 +142,7 @@ const Services = () => {
             <span className="text-gradient">One Place</span>
           </h2>
           <p className="text-lg text-[#666] reveal stagger-2">
-            From money transfers to crypto trading, utility payments to emergency fuel delivery - Nadi Digital Service does it all.
+            From money transfers to crypto trading, utility payments to emergency fuel delivery - Kerma does it all.
           </p>
         </div>
 

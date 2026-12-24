@@ -244,7 +244,7 @@ export const HistoryTab = ({ initialSearch = '' }: HistoryTabProps) => {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between">
-              <span>Nadi Digital Receipt</span>
+              <span>Kerma Receipt</span>
               {receiptTx && (
                 <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase ${
                   receiptTx.status === 'completed' || receiptTx.status === 'success'
@@ -266,7 +266,7 @@ export const HistoryTab = ({ initialSearch = '' }: HistoryTabProps) => {
                 <p className={`text-3xl font-black ${receiptTx.direction === 'credit' ? 'text-green-600' : 'text-[#1a1a1a]'}`}>
                   {receiptTx.direction === 'credit' ? '+' : '-'}{paymentService.formatAmount(parseFloat(receiptTx.amount))}
                 </p>
-                <p className="text-xs text-[#666]">{receiptTx.description || 'Nadi Digital Transaction'}</p>
+                <p className="text-xs text-[#666]">{receiptTx.description || 'Kerma Transaction'}</p>
               </div>
               <div className="space-y-2.5 text-xs border-t border-b border-[#f0f0f0] py-3">
                 <div className="flex justify-between">

@@ -6,7 +6,7 @@ const TERMII_API_KEY = process.env.TERMII_API_KEY;
 const TERMII_BASE_URL = 'https://api.ng.termii.com/api';
 
 // Send SMS via Termii
-const sendTermiiSMS = async ({ to, message, sender = 'NadiDigital' }) => {
+const sendTermiiSMS = async ({ to, message, sender = 'Kerma' }) => {
   try {
     const response = await axios.post(`${TERMII_BASE_URL}/sms/send`, {
       api_key: TERMII_API_KEY,
@@ -76,7 +76,7 @@ const sendSMS = async ({ to, message, provider = 'termii' }) => {
 
 // Send OTP
 const sendOTP = async ({ to, code, provider = 'termii' }) => {
-  const message = `Your Nadi Digital Service verification code is: ${code}. Valid for 10 minutes.`;
+  const message = `Your Kerma verification code is: ${code}. Valid for 10 minutes.`;
   return sendSMS({ to, message, provider });
 };
 

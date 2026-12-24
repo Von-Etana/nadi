@@ -699,8 +699,8 @@ export const GiftCardsTab = () => {
             <Gift className="w-8 h-8 text-[#ea580c]" />
           </div>
           <div>
-            <h3 className="text-xl font-bold text-[#1a1a1a]">Redeem Nadi Gift Voucher</h3>
-            <p className="text-xs text-[#666] max-w-xs mx-auto">Enter an authorized Nadi code to fund your balance instantly</p>
+            <h3 className="text-xl font-bold text-[#1a1a1a]">Redeem Kerma Gift Voucher</h3>
+            <p className="text-xs text-[#666] max-w-xs mx-auto">Enter an authorized Kerma code to fund your balance instantly</p>
           </div>
 
           {redeemSuccess && (

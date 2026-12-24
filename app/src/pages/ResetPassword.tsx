@@ -111,7 +111,7 @@ const ResetPassword = () => {
         <div className="bg-white rounded-3xl shadow-2xl p-8">
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl overflow-hidden mb-4">
-              <img src="/logo.jpg" alt="Nadi Digital Service" className="w-full h-full object-cover" />
+              <img src="/logo.jpg" alt="Kerma" className="w-full h-full object-cover" />
             </div>
             <h1 className="text-2xl font-bold text-[#1a1a1a]">Reset Password</h1>
             <p className="text-[#666] mt-1">Choose a new password for your account</p>

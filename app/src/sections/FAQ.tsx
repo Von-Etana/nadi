@@ -26,7 +26,7 @@ const FAQ = () => {
   const faqs = [
     {
       question: 'How do I create an account?',
-      answer: 'Select Sign Up, provide your details, and complete the account registration steps. You can then sign in to your Nadi account.',
+      answer: 'Select Sign Up, provide your details, and complete the account registration steps. You can then sign in to your Kerma account.',
     },
     {
       question: 'What are the transfer fees?',
@@ -38,11 +38,11 @@ const FAQ = () => {
     },
     {
       question: 'Is my money secure?',
-      answer: 'Nadi supports transaction PINs and two-factor authentication. Never share your password, PIN, or verification codes.',
+      answer: 'Kerma supports transaction PINs and two-factor authentication. Never share your password, PIN, or verification codes.',
     },
     {
       question: 'Which countries can I send money to?',
-      answer: 'Nadi currently supports wallet transfers between registered users and eligible bank withdrawals in Nigeria.',
+      answer: 'Kerma currently supports wallet transfers between registered users and eligible bank withdrawals in Nigeria.',
     },
     {
       question: 'How do I verify my identity?',
@@ -68,7 +68,7 @@ const FAQ = () => {
               <span className="text-gradient">Questions</span>
             </h2>
             <p className="text-lg text-[#666] mb-8 reveal stagger-2">
-              Everything you need to know about Nadi. Cannot find what you are looking for? Contact our support team.
+              Everything you need to know about Kerma. Cannot find what you are looking for? Contact our support team.
             </p>
 
             {/* Illustration */}

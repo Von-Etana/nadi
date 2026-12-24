@@ -48,7 +48,7 @@ const CTA = () => {
           
           {/* Subheadline */}
           <p className="text-lg lg:text-xl text-white/80 mb-10 max-w-2xl mx-auto reveal stagger-1">
-            Join thousands of Nigerians who trust Nadi Digital Service for their money transfers, bill payments, and everyday financial needs.
+            Join thousands of Nigerians who trust Kerma for their money transfers, bill payments, and everyday financial needs.
           </p>
 
           {/* CTA Buttons */}

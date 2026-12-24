@@ -1170,7 +1170,7 @@ const AdminDashboard = () => {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <aside className="fixed left-0 top-0 hidden h-full w-72 border-r border-slate-200 bg-white p-5 lg:block">
         <div className="mb-8">
-          <p className="text-xs font-bold uppercase tracking-wide text-[#ea580c]">Nadi Digital</p>
+          <p className="text-xs font-bold uppercase tracking-wide text-[#ea580c]">Kerma</p>
           <h1 className="text-2xl font-black">Admin Command</h1>
           <p className="mt-1 text-xs text-slate-500">Operations, support, users, settings</p>
         </div>

@@ -95,7 +95,7 @@ export class FlutterwaveService {
         phone_number: config.phone || '',
       },
       customizations: {
-        title: 'Nadi Digital Service',
+        title: 'Kerma',
         description: 'Wallet Funding',
         logo: '/logo.jpg',
       },

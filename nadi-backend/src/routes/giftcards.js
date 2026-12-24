@@ -187,7 +187,7 @@ router.post('/buy', auth, async (req, res) => {
     try {
       const order = await reloadly.orderGiftCard({
         productId: Number(card.review.productId), unitPrice: Number(card.card_value),
-        senderName: 'Nadi Digital', recipientEmail: req.user.email, customIdentifier: card.review.reference
+        senderName: 'Kerma', recipientEmail: req.user.email, customIdentifier: card.review.reference
       });
       const settled = await settleGiftCard(card, order);
       if (settled) return res.status(200).json({ ...settled, message: settled.card.status === 'completed' ? 'Gift card ready' : 'Purchase rejected and refunded' });

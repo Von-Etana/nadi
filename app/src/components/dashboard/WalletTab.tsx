@@ -476,7 +476,7 @@ export const WalletTab = ({
               <Building2 className="w-12 h-12 text-[#ea580c] mx-auto" />
               <div>
                 <p className="text-[#1a1a1a] font-bold text-base">Dedicated NGN Bank Account</p>
-                <p className="text-xs text-[#666] max-w-xs mx-auto mt-1">Transfer funds from any Nigerian bank app to this account. Your Nadi wallet will be credited instantly.</p>
+                <p className="text-xs text-[#666] max-w-xs mx-auto mt-1">Transfer funds from any Nigerian bank app to this account. Your Kerma wallet will be credited instantly.</p>
               </div>
               {virtualAccount ? (
                 <div className="bg-white border border-[#e2e2e2] rounded-2xl p-5 space-y-3 text-left shadow-sm">
@@ -598,7 +598,7 @@ export const WalletTab = ({
           <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
             <div>
               <h3 className="text-lg font-bold text-[#1a1a1a]">Send Money (Transfer)</h3>
-              <p className="text-xs text-[#999]">Transfer to another Nadi account instantly</p>
+              <p className="text-xs text-[#999]">Transfer to another Kerma account instantly</p>
             </div>
 
             {transferSuccess && (

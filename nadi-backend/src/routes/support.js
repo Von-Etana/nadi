@@ -290,8 +290,8 @@ router.get('/chat/session', auth, async (req, res) => {
         id: `bot-${Date.now()}`,
         authorId: 'system-agent',
         authorType: 'agent',
-        authorName: 'Nadi Support Assistant',
-        message: `Hello ${req.user.first_name || 'there'}! 👋 Welcome to Nadi Support. How can we help you today? You can select a quick action below or type a message.`,
+        authorName: 'Kerma Support Assistant',
+        message: `Hello ${req.user.first_name || 'there'}! 👋 Welcome to Kerma Support. How can we help you today? You can select a quick action below or type a message.`,
         createdAt: new Date().toISOString()
       };
 
@@ -391,7 +391,7 @@ router.post('/chat/send', auth, [
         id: `bot-${Date.now()}`,
         authorId: 'system-agent',
         authorType: 'agent',
-        authorName: 'Nadi Support Assistant',
+        authorName: 'Kerma Support Assistant',
         message: '⛽ You can order Petrol (PMS), Diesel (AGO), and Cooking Gas (3kg-50kg) directly from the "Fuel & Gas" tab on your dashboard with instant door-to-door delivery.',
         createdAt: new Date().toISOString()
       };
@@ -400,7 +400,7 @@ router.post('/chat/send', auth, [
         id: `bot-${Date.now()}`,
         authorId: 'system-agent',
         authorType: 'agent',
-        authorName: 'Nadi Support Assistant',
+        authorName: 'Kerma Support Assistant',
         message: '🎁 We buy and sell Steam, Apple, Amazon, Razer Gold, Xbox, Sephora, and Google Play cards at top market rates with instant wallet payouts.',
         createdAt: new Date().toISOString()
       };
@@ -409,7 +409,7 @@ router.post('/chat/send', auth, [
         id: `bot-${Date.now()}`,
         authorId: 'system-agent',
         authorType: 'agent',
-        authorName: 'Nadi Support Assistant',
+        authorName: 'Kerma Support Assistant',
         message: '📦 For tracking orders, visit the "Delivery" tab or enter your tracking reference in the search bar. Our dispatch drivers update their progress in real-time.',
         createdAt: new Date().toISOString()
       };
@@ -418,8 +418,8 @@ router.post('/chat/send', auth, [
         id: `bot-${Date.now()}`,
         authorId: 'system-agent',
         authorType: 'agent',
-        authorName: 'Nadi Support Assistant',
-        message: '🙋 An available Nadi customer care agent has been notified and will respond in this chat shortly.',
+        authorName: 'Kerma Support Assistant',
+        message: '🙋 An available Kerma customer care agent has been notified and will respond in this chat shortly.',
         createdAt: new Date().toISOString()
       };
     }

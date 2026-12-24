@@ -7,7 +7,7 @@ const testimonials = [
     name: 'Sarah Johnson',
     role: 'Business Owner, Lagos',
     avatar: '/avatar-sarah.jpg',
-    quote: 'Nadi Digital Service has completely transformed how I manage my business finances. Paying PHCN bills and buying DSTV subscriptions has never been easier!',
+    quote: 'Kerma has completely transformed how I manage my business finances. Paying PHCN bills and buying DSTV subscriptions has never been easier!',
     rating: 5,
   },
   {
@@ -21,7 +21,7 @@ const testimonials = [
     name: 'Emma Williams',
     role: 'Restaurant Owner, Port Harcourt',
     avatar: '/avatar-emma.jpg',
-    quote: 'I use Nadi for everything - paying suppliers, receiving payments, even ordering cooking gas for my restaurant. It is an all-in-one solution!',
+    quote: 'I use Kerma for everything - paying suppliers, receiving payments, even ordering cooking gas for my restaurant. It is an all-in-one solution!',
     rating: 5,
   },
 ];
@@ -85,7 +85,7 @@ const Testimonials = () => {
             <span className="text-gradient">Thousands</span>
           </h2>
           <p className="text-lg text-[#666] reveal stagger-2">
-            See what Nigerians say about Nadi Digital Service and how it has transformed their financial lives.
+            See what Nigerians say about Kerma and how it has transformed their financial lives.
           </p>
         </div>
 
