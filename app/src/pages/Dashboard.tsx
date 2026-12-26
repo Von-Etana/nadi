@@ -37,6 +37,7 @@ import { LoansTab } from '@/components/dashboard/LoansTab';
 import { FuelTab } from '@/components/dashboard/FuelTab';
 import { HistoryTab } from '@/components/dashboard/HistoryTab';
 import { SettingsTab } from '@/components/dashboard/SettingsTab';
+import { ProfileModal } from '@/components/dashboard/ProfileModal';
 import { LiveChatWidget } from '@/components/LiveChatWidget';
 
 type TabType = 'overview' | 'wallet' | 'delivery' | 'utilities' | 'giftcards' | 'crypto' | 'loans' | 'fuel' | 'history' | 'settings';
@@ -55,6 +56,7 @@ const Dashboard = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [realtimeTick, setRealtimeTick] = useState(0);
   const notifRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -175,7 +177,6 @@ const Dashboard = () => {
     { id: 'overview', label: 'Home', icon: Home },
     { id: 'wallet', label: 'Wallet', icon: Wallet },
     { id: 'crypto', label: 'Crypto', icon: TrendingUp },
-    { id: 'loans', label: 'Loans', icon: Landmark },
   ] as const;
 
   const selectTab = (tab: TabType) => {
@@ -268,17 +269,28 @@ const Dashboard = () => {
             </div>
 
             {/* Mobile User Card */}
-            <div className="px-4 py-3 bg-[#fafafa] border-b border-[#e2e2e2] flex items-center gap-3 shrink-0">
-              <div className="w-9 h-9 rounded-full bg-gradient-primary flex items-center justify-center text-white shrink-0">
-                <User className="w-4 h-4" />
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setProfileModalOpen(true);
+              }}
+              className="w-full px-4 py-3 bg-[#fafafa] hover:bg-orange-50/50 border-b border-[#e2e2e2] flex items-center gap-3 shrink-0 text-left transition-colors"
+            >
+              <div className="w-9 h-9 rounded-full bg-gradient-primary overflow-hidden flex items-center justify-center text-white shrink-0">
+                {user?.avatar ? (
+                  <img src={user.avatar} alt="Profile" className="w-full h-full object-cover" />
+                ) : (
+                  <User className="w-4 h-4" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-[#1a1a1a] truncate">
                   {user?.firstName} {user?.lastName}
                 </p>
-                <p className="text-xs text-[#888] truncate">{user?.email}</p>
+                <p className="text-[11px] text-[#ea580c] font-medium truncate">Manage profile &amp; photo</p>
               </div>
-            </div>
+            </button>
 
             <nav className="flex-1 overflow-y-auto p-3 space-y-1">
               {sidebarItems.map((item) => (
@@ -312,12 +324,12 @@ const Dashboard = () => {
         </div>
       )}
 
-      {/* Mobile Bottom Navigation Bar (5 clean slots: 4 core tabs + Menu for all services) */}
+      {/* Mobile Bottom Navigation Bar (4 minimal slots: Home, Wallet, Crypto, Menu) */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-[#e2e2e2] z-40 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-2px_10px_rgba(0,0,0,0.05)]"
+        className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-[#e2e2e2] z-40 px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-2px_10px_rgba(0,0,0,0.05)]"
       >
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-4 gap-1">
           {mobileBottomItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -330,7 +342,7 @@ const Dashboard = () => {
                 }`}
               >
                 <item.icon className="w-5 h-5" />
-                <span className="text-[10px] leading-tight truncate">{item.label}</span>
+                <span className="text-[11px] leading-tight truncate">{item.label}</span>
               </button>
             );
           })}
@@ -344,7 +356,7 @@ const Dashboard = () => {
             }`}
           >
             <Menu className="w-5 h-5" />
-            <span className="text-[10px] leading-tight">More</span>
+            <span className="text-[11px] leading-tight">Menu</span>
           </button>
         </div>
       </nav>
@@ -530,16 +542,21 @@ const Dashboard = () => {
               {/* User Identity Profile */}
               <button
                 type="button"
-                onClick={() => selectTab('settings')}
+                onClick={() => setProfileModalOpen(true)}
                 className="flex items-center gap-2.5 text-left rounded-xl p-1 hover:bg-[#f5f5f5] transition-colors"
-                aria-label="Account settings"
+                aria-label="Manage profile and picture"
+                title="Manage profile"
               >
                 <div className="hidden sm:block text-right">
                   <p className="text-sm font-bold text-[#1a1a1a] leading-tight">{user?.firstName} {user?.lastName}</p>
                   <p className="text-xs text-[#999] leading-tight">{user?.email}</p>
                 </div>
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-primary flex items-center justify-center text-white shadow-xs shrink-0">
-                  <User className="w-4 h-4 sm:w-5 sm:h-5" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-primary overflow-hidden flex items-center justify-center text-white shadow-xs shrink-0 border-2 border-orange-100">
+                  {user?.avatar ? (
+                    <img src={user.avatar} alt="Profile" className="w-full h-full object-cover" />
+                  ) : (
+                    <User className="w-4 h-4 sm:w-5 sm:h-5" />
+                  )}
                 </div>
               </button>
             </div>
@@ -627,6 +644,13 @@ const Dashboard = () => {
           {activeTab === 'settings' && <SettingsTab user={user} />}
         </div>
       </main>
+
+      {/* Profile & Avatar Management Modal */}
+      <ProfileModal
+        open={profileModalOpen}
+        onOpenChange={setProfileModalOpen}
+        onOpenSettings={() => selectTab('settings')}
+      />
 
       {/* Floating Real-Time Support Chat */}
       <LiveChatWidget />

@@ -498,6 +498,19 @@ router.put('/profile', auth, async (req, res) => {
       updates.phone = cleanPhone;
     }
     if (req.body.dateOfBirth) updates.date_of_birth = req.body.dateOfBirth;
+
+    if (req.body.avatar !== undefined) {
+      if (req.body.avatar === null || req.body.avatar === '') {
+        updates.avatar = null;
+      } else {
+        const { validateSafeAssetRef } = require('../utils/uploadGuard');
+        const check = validateSafeAssetRef(req.body.avatar, { allowDataImage: true, maxBytes: 512 * 1024 });
+        if (!check.ok) {
+          return res.status(400).json({ success: false, message: check.message });
+        }
+        updates.avatar = check.value;
+      }
+    }
     
     if (req.body.address) {
       const { street, city, state, country, zipCode } = req.body.address;
@@ -536,6 +549,7 @@ router.put('/profile', auth, async (req, res) => {
         firstName: user.first_name,
         lastName: user.last_name,
         phone: user.phone,
+        avatar: user.avatar,
         preferences: user.preferences
       }
     });
