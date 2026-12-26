@@ -15,6 +15,7 @@ import {
   Loader2,
   LogOut,
   Megaphone,
+  Menu,
   Package,
   Plus,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
   Truck,
   Users,
   Wallet,
+  X,
   XCircle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -361,6 +363,7 @@ const DEFAULT_GIFT_CARDS = [
 
 const AdminDashboard = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [stats, setStats] = useState<Record<string, number>>({});
@@ -1167,14 +1170,15 @@ const AdminDashboard = () => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <aside className="fixed left-0 top-0 hidden h-full w-72 border-r border-slate-200 bg-white p-5 lg:block">
-        <div className="mb-8">
+    <div className="min-h-screen bg-slate-50 text-slate-900 overflow-x-hidden">
+      {/* Desktop Sidebar */}
+      <aside className="fixed inset-y-0 left-0 hidden w-72 border-r border-slate-200 bg-white lg:flex lg:flex-col">
+        <div className="p-5 pb-4 border-b border-slate-100 shrink-0">
           <p className="text-xs font-bold uppercase tracking-wide text-[#ea580c]">Kerma</p>
           <h1 className="text-2xl font-black">Admin Command</h1>
-          <p className="mt-1 text-xs text-slate-500">Operations, support, users, settings</p>
+          <p className="mt-1 text-xs text-slate-500">Operations, loans, support, users, settings</p>
         </div>
-        <nav className="space-y-1">
+        <nav className="flex-1 overflow-y-auto p-4 space-y-1">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const count = tab.id === 'support' ? openSupportCount : tab.id === 'operations' ? pendingOpsCount : tab.id === 'giftcards' ? pendingGiftCards : undefined;
@@ -1185,7 +1189,7 @@ const AdminDashboard = () => {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-semibold transition ${activeTab === tab.id ? 'bg-[#ea580c] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
               >
-                <span className="flex items-center gap-3"><Icon className="h-4 w-4" />{tab.label}</span>
+                <span className="flex items-center gap-3"><Icon className="h-4 w-4 shrink-0" />{tab.label}</span>
                 {count !== undefined && count > 0 && <span className={`rounded-full px-2 py-0.5 text-xs ${activeTab === tab.id ? 'bg-white/20' : 'bg-slate-200 text-slate-700'}`}>{count}</span>}
               </button>
             );
@@ -1193,40 +1197,102 @@ const AdminDashboard = () => {
         </nav>
       </aside>
 
-      <main className="lg:ml-72">
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div>
-              <h2 className="text-xl font-black capitalize">{activeTab === 'fuel' ? 'Fuel & Gas' : activeTab}</h2>
-              <p className="text-sm text-slate-500">{user?.email || 'Admin user'} · {user?.role || 'admin'}</p>
+      {/* Mobile Slide-Out Navigation Drawer */}
+      {mobileNavOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-2xl">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#ea580c]">Kerma</p>
+                <h1 className="text-lg font-black leading-tight">Admin Command</h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+                aria-label="Close admin menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={loadAdminData} disabled={loading}>
-                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-                Refresh
-              </Button>
-              <Button variant="outline" size="sm" onClick={handleLogout}>
-                <LogOut className="h-4 w-4" />
+            <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                const count = tab.id === 'support' ? openSupportCount : tab.id === 'operations' ? pendingOpsCount : tab.id === 'giftcards' ? pendingGiftCards : undefined;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-semibold transition ${activeTab === tab.id ? 'bg-[#ea580c] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+                  >
+                    <span className="flex items-center gap-3"><Icon className="h-4 w-4 shrink-0" />{tab.label}</span>
+                    {count !== undefined && count > 0 && <span className={`rounded-full px-2 py-0.5 text-xs ${activeTab === tab.id ? 'bg-white/20' : 'bg-slate-200 text-slate-700'}`}>{count}</span>}
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-3 border-t border-slate-200 shrink-0">
+              <Button variant="outline" size="sm" onClick={handleLogout} className="w-full justify-start text-red-600 border-red-200 hover:bg-red-50">
+                <LogOut className="h-4 w-4 mr-2" />
                 Logout
+              </Button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      <main className="min-w-0 lg:ml-72">
+        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 sm:px-5 py-3 sm:py-4 backdrop-blur">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                className="lg:hidden p-2 -ml-1 rounded-lg text-slate-700 hover:bg-slate-100 shrink-0"
+                aria-label="Open admin menu"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-black capitalize truncate">{activeTab === 'fuel' ? 'Fuel & Gas' : activeTab === 'loans' ? 'Crypto Loans' : activeTab}</h2>
+                <p className="text-xs sm:text-sm text-slate-500 truncate">{user?.email || 'Admin user'} · {user?.role || 'admin'}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <Button variant="outline" size="sm" onClick={loadAdminData} disabled={loading} className="px-2.5 sm:px-3">
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </Button>
+              <Button variant="outline" size="sm" onClick={handleLogout} className="px-2.5 sm:px-3">
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">Logout</span>
               </Button>
             </div>
           </div>
         </header>
 
-        <div className="flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 lg:hidden">
+        <div className="flex gap-2 overflow-x-auto no-scrollbar border-b border-slate-200 bg-white px-4 py-2 lg:hidden">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold ${activeTab === tab.id ? 'bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-600'}`}
+              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold shrink-0 ${activeTab === tab.id ? 'bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-600'}`}
             >
               {tab.label}
             </button>
           ))}
         </div>
 
-        <section className="space-y-5 p-5">
+        <section className="space-y-5 p-4 sm:p-5">
           {loading ? (
             <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-slate-200 bg-white">
               <Loader2 className="h-8 w-8 animate-spin text-[#ea580c]" />

@@ -16,7 +16,9 @@ import {
   Search, 
   User,
   CheckCheck,
-  ArrowRight
+  ArrowRight,
+  Menu,
+  X
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
@@ -51,6 +53,8 @@ const Dashboard = () => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [realtimeTick, setRealtimeTick] = useState(0);
   const notifRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -165,12 +169,28 @@ const Dashboard = () => {
   const defaultBalance = 0.00;
   const defaultCryptoBalance = 0.00;
 
+  const activeTabLabel = sidebarItems.find((item) => item.id === activeTab)?.label || 'Overview';
+
+  const mobileBottomItems = [
+    { id: 'overview', label: 'Home', icon: Home },
+    { id: 'wallet', label: 'Wallet', icon: Wallet },
+    { id: 'crypto', label: 'Crypto', icon: TrendingUp },
+    { id: 'loans', label: 'Loans', icon: Landmark },
+  ] as const;
+
+  const selectTab = (tab: TabType) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    setSearchOpen(false);
+    setMobileSearchOpen(false);
+  };
+
   return (
-    <div className="min-h-screen bg-[#f5f5f5] flex">
-      {/* Sidebar */}
-      <aside className="w-64 bg-white border-r border-[#e2e2e2] fixed h-full z-20 hidden lg:block">
+    <div className="min-h-screen bg-[#f5f5f5] flex overflow-x-hidden">
+      {/* Desktop Sidebar */}
+      <aside className="w-64 bg-white border-r border-[#e2e2e2] fixed inset-y-0 left-0 z-20 hidden lg:flex lg:flex-col">
         {/* Logo */}
-        <div className="p-6 border-b border-[#e2e2e2]">
+        <div className="p-6 border-b border-[#e2e2e2] shrink-0">
           <button
             onClick={() => navigate('/')}
             className="flex items-center gap-3"
@@ -186,67 +206,181 @@ const Dashboard = () => {
         </div>
 
         {/* Navigation */}
-        <nav className="p-4 space-y-1">
+        <nav className="flex-1 overflow-y-auto p-4 space-y-1">
           {sidebarItems.map((item) => (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id as TabType)}
+              onClick={() => selectTab(item.id as TabType)}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left transition-all ${
                 activeTab === item.id
                   ? 'bg-gradient-primary text-white shadow-sm'
                   : 'text-[#666] hover:bg-[#f5f5f5] hover:text-[#1a1a1a]'
               }`}
             >
-              <item.icon className="w-5 h-5" />
+              <item.icon className="w-5 h-5 shrink-0" />
               <span className="font-semibold text-sm">{item.label}</span>
             </button>
           ))}
         </nav>
 
         {/* Logout */}
-        <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-[#e2e2e2]">
+        <div className="p-4 border-t border-[#e2e2e2] shrink-0">
           <button
             onClick={() => { logout(); navigate('/'); }}
             className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-[#666] hover:bg-red-50 hover:text-red-500 transition-colors"
           >
-            <LogOut className="w-5 h-5" />
+            <LogOut className="w-5 h-5 shrink-0" />
             <span className="font-semibold text-sm">Logout</span>
           </button>
         </div>
       </aside>
 
-      {/* Mobile Navigation Bar (horizontally scrollable so all tabs + Logout are accessible) */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-[#e2e2e2] z-50 px-2 py-2 shadow-lg">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-          {sidebarItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id as TabType)}
-              className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-lg shrink-0 transition-colors ${
-                activeTab === item.id ? 'text-[#ea580c] bg-orange-50' : 'text-[#999]'
-              }`}
-            >
-              <item.icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium whitespace-nowrap">{item.label}</span>
-            </button>
-          ))}
+      {/* Mobile Slide-Out Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-2xl">
+            <div className="p-4 border-b border-[#e2e2e2] flex items-center justify-between shrink-0">
+              <button
+                type="button"
+                onClick={() => { setMobileMenuOpen(false); navigate('/'); }}
+                className="flex items-center gap-2.5"
+              >
+                <div className="w-10 h-10 rounded-xl overflow-hidden shadow-sm">
+                  <img src="/logo.jpg" alt="Kerma.cash" className="w-full h-full object-cover" />
+                </div>
+                <div className="flex flex-col text-left">
+                  <span className="text-base font-bold text-[#1a1a1a] leading-tight">Kerma</span>
+                  <span className="text-[11px] text-[#ea580c] font-semibold -mt-0.5">cash</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-2 rounded-xl text-[#666] hover:bg-[#f5f5f5]"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Mobile User Card */}
+            <div className="px-4 py-3 bg-[#fafafa] border-b border-[#e2e2e2] flex items-center gap-3 shrink-0">
+              <div className="w-9 h-9 rounded-full bg-gradient-primary flex items-center justify-center text-white shrink-0">
+                <User className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1a1a1a] truncate">
+                  {user?.firstName} {user?.lastName}
+                </p>
+                <p className="text-xs text-[#888] truncate">{user?.email}</p>
+              </div>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+              {sidebarItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectTab(item.id as TabType)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left transition-all ${
+                    activeTab === item.id
+                      ? 'bg-gradient-primary text-white shadow-sm'
+                      : 'text-[#555] hover:bg-[#f5f5f5] hover:text-[#1a1a1a]'
+                  }`}
+                >
+                  <item.icon className="w-5 h-5 shrink-0" />
+                  <span className="font-semibold text-sm">{item.label}</span>
+                </button>
+              ))}
+            </nav>
+
+            <div className="p-3 border-t border-[#e2e2e2] shrink-0">
+              <button
+                type="button"
+                onClick={() => { setMobileMenuOpen(false); logout(); navigate('/'); }}
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-red-600 hover:bg-red-50 transition-colors"
+              >
+                <LogOut className="w-5 h-5 shrink-0" />
+                <span className="font-semibold text-sm">Logout</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (5 clean slots: 4 core tabs + Menu for all services) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-[#e2e2e2] z-40 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-2px_10px_rgba(0,0,0,0.05)]"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {mobileBottomItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectTab(item.id as TabType)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+                  isActive ? 'text-[#ea580c] bg-orange-50 font-semibold' : 'text-[#777]'
+                }`}
+              >
+                <item.icon className="w-5 h-5" />
+                <span className="text-[10px] leading-tight truncate">{item.label}</span>
+              </button>
+            );
+          })}
           <button
-            onClick={() => { logout(); navigate('/'); }}
-            className="flex flex-col items-center gap-1 px-3 py-1.5 rounded-lg shrink-0 text-red-500 hover:bg-red-50 transition-colors"
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+              mobileMenuOpen || !mobileBottomItems.some((b) => b.id === activeTab)
+                ? 'text-[#ea580c] bg-orange-50 font-semibold'
+                : 'text-[#777]'
+            }`}
           >
-            <LogOut className="w-5 h-5" />
-            <span className="text-[10px] font-medium whitespace-nowrap">Logout</span>
+            <Menu className="w-5 h-5" />
+            <span className="text-[10px] leading-tight">More</span>
           </button>
         </div>
-      </div>
+      </nav>
 
       {/* Main Content Area */}
-      <main className="flex-1 lg:ml-64 pb-20 lg:pb-0">
+      <main className="flex-1 min-w-0 lg:ml-64 pb-24 lg:pb-0">
         {/* Header */}
-        <header className="bg-white border-b border-[#e2e2e2] px-6 py-4 sticky top-0 z-20 shadow-xs">
-          <div className="flex items-center justify-between gap-4">
-            {/* Search */}
-            <div ref={searchRef} className="hidden sm:flex items-center flex-1 max-w-md relative">
+        <header className="bg-white/95 backdrop-blur border-b border-[#e2e2e2] px-4 sm:px-6 py-3 sm:py-4 sticky top-0 z-30 shadow-xs">
+          <div className="flex items-center justify-between gap-2 sm:gap-4">
+            {/* Left: Mobile Menu + Brand/Title (visible < lg) */}
+            <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="p-2 -ml-1 rounded-xl text-[#1a1a1a] hover:bg-[#f5f5f5] transition-colors shrink-0"
+                aria-label="Open navigation menu"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => selectTab('overview')}
+                className="flex items-center gap-2 min-w-0"
+              >
+                <div className="w-8 h-8 rounded-lg overflow-hidden shadow-xs shrink-0">
+                  <img src="/logo.jpg" alt="Kerma" className="w-full h-full object-cover" />
+                </div>
+                <div className="min-w-0 text-left">
+                  <p className="text-sm font-bold text-[#1a1a1a] leading-tight truncate">{activeTabLabel}</p>
+                  <p className="text-[10px] font-semibold text-[#ea580c] leading-tight">Kerma</p>
+                </div>
+              </button>
+            </div>
+
+            {/* Desktop / Tablet Search */}
+            <div ref={searchRef} className="hidden md:flex items-center flex-1 max-w-md relative">
               <div className="relative w-full">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#999]" />
                 <Input
@@ -258,11 +392,11 @@ const Dashboard = () => {
                     setSearchOpen(true);
                   }}
                   placeholder="Search services, transactions..."
-                  className="pl-12 h-12 rounded-xl border-[#e2e2e2] bg-[#f5f5f5]/80 focus:bg-white transition-colors"
+                  className="pl-12 h-11 rounded-xl border-[#e2e2e2] bg-[#f5f5f5]/80 focus:bg-white transition-colors"
                 />
               </div>
               {searchOpen && searchQuery.trim().length > 0 && (
-                <div className="absolute top-14 left-0 right-0 bg-white rounded-2xl border border-[#e2e2e2] shadow-xl p-2 z-30 space-y-1">
+                <div className="absolute top-13 left-0 right-0 bg-white rounded-2xl border border-[#e2e2e2] shadow-xl p-2 z-30 space-y-1">
                   {sidebarItems
                     .filter((item) =>
                       item.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -273,8 +407,7 @@ const Dashboard = () => {
                         key={item.id}
                         type="button"
                         onClick={() => {
-                          setActiveTab(item.id as TabType);
-                          setSearchOpen(false);
+                          selectTab(item.id as TabType);
                           setSearchQuery('');
                         }}
                         className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-[#f5f5f5] text-left text-xs font-semibold text-[#1a1a1a]"
@@ -289,8 +422,7 @@ const Dashboard = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab('history');
-                      setSearchOpen(false);
+                      selectTab('history');
                     }}
                     className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-orange-50 text-left text-xs font-semibold text-[#ea580c]"
                   >
@@ -302,7 +434,17 @@ const Dashboard = () => {
             </div>
 
             {/* Right Side Info */}
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+              {/* Mobile Search Toggle (< md) */}
+              <button
+                type="button"
+                onClick={() => setMobileSearchOpen((prev) => !prev)}
+                className="md:hidden p-2 rounded-xl hover:bg-[#f5f5f5] transition-colors text-[#666]"
+                aria-label="Toggle search"
+              >
+                {mobileSearchOpen ? <X className="w-5 h-5" /> : <Search className="w-5 h-5" />}
+              </button>
+
               {/* Notifications */}
               <div ref={notifRef} className="relative">
                 <button
@@ -312,16 +454,16 @@ const Dashboard = () => {
                   aria-label="Open notifications"
                   title="Notifications"
                 >
-                  <Bell className="w-6 h-6 text-[#666]" />
+                  <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-[#666]" />
                   {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 min-w-5 h-5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute top-0.5 right-0.5 min-w-4 h-4 sm:min-w-5 sm:h-5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white">
                       {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
                 </button>
 
                 {notifOpen && (
-                  <div className="absolute right-0 top-12 w-80 sm:w-96 bg-white rounded-2xl border border-[#e2e2e2] shadow-2xl overflow-hidden z-30">
+                  <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-12 sm:w-96 bg-white rounded-2xl border border-[#e2e2e2] shadow-2xl overflow-hidden z-40">
                     <div className="px-4 py-3 border-b border-[#e2e2e2] flex items-center justify-between bg-[#fcfcfc]">
                       <span className="font-bold text-sm text-[#1a1a1a]">Notifications</span>
                       <div className="flex items-center gap-2">
@@ -341,7 +483,7 @@ const Dashboard = () => {
                           type="button"
                           onClick={() => {
                             setNotifOpen(false);
-                            setActiveTab('settings');
+                            selectTab('settings');
                           }}
                           className="text-[11px] font-semibold text-[#666] hover:text-[#1a1a1a]"
                         >
@@ -386,21 +528,77 @@ const Dashboard = () => {
               </div>
 
               {/* User Identity Profile */}
-              <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => selectTab('settings')}
+                className="flex items-center gap-2.5 text-left rounded-xl p-1 hover:bg-[#f5f5f5] transition-colors"
+                aria-label="Account settings"
+              >
                 <div className="hidden sm:block text-right">
-                  <p className="text-sm font-bold text-[#1a1a1a]">{user?.firstName} {user?.lastName}</p>
-                  <p className="text-xs text-[#999]">{user?.email}</p>
+                  <p className="text-sm font-bold text-[#1a1a1a] leading-tight">{user?.firstName} {user?.lastName}</p>
+                  <p className="text-xs text-[#999] leading-tight">{user?.email}</p>
                 </div>
-                <div className="w-10 h-10 rounded-full bg-gradient-primary flex items-center justify-center text-white shadow-xs">
-                  <User className="w-5 h-5" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-primary flex items-center justify-center text-white shadow-xs shrink-0">
+                  <User className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
-              </div>
+              </button>
             </div>
           </div>
+
+          {/* Expandable Mobile Search Bar (< md) */}
+          {mobileSearchOpen && (
+            <div className="md:hidden mt-3 relative">
+              <div className="relative">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#999]" />
+                <Input
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search services, transactions..."
+                  className="pl-10 h-10 rounded-xl border-[#e2e2e2] bg-[#f5f5f5]/80 focus:bg-white text-sm"
+                />
+              </div>
+              {searchQuery.trim().length > 0 && (
+                <div className="mt-2 bg-white rounded-2xl border border-[#e2e2e2] shadow-lg p-2 space-y-1">
+                  {sidebarItems
+                    .filter((item) =>
+                      item.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                      item.id.toLowerCase().includes(searchQuery.toLowerCase())
+                    )
+                    .map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          selectTab(item.id as TabType);
+                          setSearchQuery('');
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-[#f5f5f5] text-left text-xs font-semibold text-[#1a1a1a]"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <item.icon className="w-4 h-4 text-[#ea580c]" />
+                          {item.label}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-[#999]" />
+                      </button>
+                    ))}
+                  <button
+                    type="button"
+                    onClick={() => selectTab('history')}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-orange-50 text-left text-xs font-semibold text-[#ea580c]"
+                  >
+                    <span>Search &ldquo;{searchQuery.trim()}&rdquo; in History</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </header>
 
         {/* Content Tabs Switcher */}
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           {activeTab === 'overview' && (
             <OverviewTab 
               key={`overview-${realtimeTick}`}
