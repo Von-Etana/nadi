@@ -57,11 +57,24 @@ router.get('/providers', auth, async (req, res) => {
 
     if (category === 'airtime' || category === 'data') {
       const operators = await reloadly.getOperators('NG');
-      const providersList = operators.filter(op => category === 'data' ? (op.data === true || op.bundle === true || op.isData === true) : (op.airtime === true || (op.data !== true && op.bundle !== true && op.isData !== true))).map(op => ({
-        id: op.operatorId.toString(),
-        name: op.name,
-        code: op.operatorId.toString()
-      }));
+      const providersList = operators
+        .filter(op => category === 'data'
+          ? (op.data === true || op.bundle === true || op.isData === true)
+          : (op.airtime === true || (op.data !== true && op.bundle !== true && op.isData !== true)))
+        .map(op => ({
+          id: op.operatorId.toString(),
+          name: op.name,
+          code: op.operatorId.toString(),
+          logoUrl: Array.isArray(op.logoUrls) && op.logoUrls.length > 0 ? op.logoUrls[0] : null,
+          denominationType: op.denominationType || 'RANGE',
+          minAmount: Number(op.localMinAmount ?? op.minAmount) || 50,
+          maxAmount: Number(op.localMaxAmount ?? op.maxAmount) || 50000,
+          suggestedAmounts: Array.isArray(op.suggestedAmounts) && op.suggestedAmounts.length > 0
+            ? op.suggestedAmounts
+            : (Array.isArray(op.fixedAmounts) ? op.fixedAmounts : []),
+          currency: op.destinationCurrencyCode || 'NGN',
+          isData: Boolean(op.data || op.bundle || op.isData)
+        }));
 
       return res.json({
         success: true,
@@ -86,7 +99,14 @@ router.get('/providers', auth, async (req, res) => {
     const providersList = filteredBillers.map(b => ({
       id: String(b.billerId || b.id),
       name: b.name,
-      code: String(b.billerId || b.id)
+      code: String(b.billerId || b.id),
+      type: b.type || null,
+      serviceType: b.serviceType || null,
+      minAmount: Number(b.minLocalTransactionAmount) || 100,
+      maxAmount: Number(b.maxLocalTransactionAmount) || 500000,
+      fee: Number(b.localTransactionFee) || 0,
+      currency: b.localTransactionCurrencyCode || 'NGN',
+      requiresValidation: true
     }));
 
     res.json({
@@ -187,7 +207,7 @@ router.post('/pay', auth, [
     let providerName = 'Utility';
     try {
       const billers = await reloadly.getBillers('NG');
-      const biller = billers.find(b => b.billerId.toString() === provider.toString());
+      const biller = billers.find(b => String(b.billerId || b.id) === String(provider));
       if (biller) {
         providerName = biller.name;
       }
