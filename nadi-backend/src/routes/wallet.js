@@ -81,11 +81,13 @@ router.get('/virtual-account', auth, async (req, res) => {
       });
     }
 
-    if (!req.user.bvn_verified || !/^\d{11}$/.test(req.user.bvn_number || '')) {
+    const hasValidBvn = /^\d{11}$/.test(req.user.bvn_number || '');
+    const requirePreVerifiedBvn = process.env.FLUTTERWAVE_BVN_VERIFY_ENABLED === 'true';
+    if (!hasValidBvn || (requirePreVerifiedBvn && !req.user.bvn_verified)) {
       return res.status(400).json({
         success: false,
         code: 'BVN_REQUIRED',
-        message: 'Verify your BVN in Settings before generating a dedicated bank account.'
+        message: 'Submit your 11-digit BVN in Settings before generating a dedicated bank account.'
       });
     }
 
@@ -171,6 +173,13 @@ router.get('/virtual-account', auth, async (req, res) => {
           .update({ virtual_account: created, updated_at: new Date().toISOString() })
           .eq('user_id', req.user.id);
         if (saveError) throw saveError;
+
+        if (!req.user.bvn_verified) {
+          await supabase.from('users')
+            .update({ bvn_verified: true, updated_at: new Date().toISOString() })
+            .eq('id', req.user.id)
+            .catch((err) => logger.warn('Failed to mark bvn_verified after virtual account creation:', err.message));
+        }
       }
       return created;
     })();
