@@ -62,7 +62,7 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
   electricity: {
     id: 'electricity',
     title: 'Electricity Bill Payment',
-    subtitle: 'Buy prepaid meter tokens or settle postpaid electricity bills via Reloadly',
+    subtitle: 'Buy prepaid meter tokens or settle postpaid electricity bills instantly',
     accentBg: 'bg-amber-50',
     accentText: 'text-amber-700',
     accentBorder: 'border-amber-200',
@@ -78,7 +78,7 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
   cable: {
     id: 'cable',
     title: 'Cable TV Subscription',
-    subtitle: 'Renew DSTV, GOtv, Startimes, and satellite TV decoders via Reloadly',
+    subtitle: 'Renew DSTV, GOtv, Startimes, and satellite TV decoders instantly',
     accentBg: 'bg-purple-50',
     accentText: 'text-purple-700',
     accentBorder: 'border-purple-200',
@@ -110,7 +110,7 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
   internet: {
     id: 'internet',
     title: 'Internet & Broadband',
-    subtitle: 'Top up fiber, 4G/5G router, and ISP broadband accounts via Reloadly',
+    subtitle: 'Top up fiber, 4G/5G router, and ISP broadband accounts instantly',
     accentBg: 'bg-indigo-50',
     accentText: 'text-indigo-700',
     accentBorder: 'border-indigo-200',
@@ -126,7 +126,7 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
   airtime: {
     id: 'airtime',
     title: 'Instant Airtime Top-Up',
-    subtitle: 'Recharge MTN, Airtel, Glo, and 9mobile lines instantly via Reloadly',
+    subtitle: 'Recharge MTN, Airtel, Glo, and 9mobile lines in seconds',
     accentBg: 'bg-emerald-50',
     accentText: 'text-emerald-700',
     accentBorder: 'border-emerald-200',
@@ -142,7 +142,7 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
   data: {
     id: 'data',
     title: 'Mobile Data Bundles',
-    subtitle: 'Choose a network and Reloadly data bundle plan for instant delivery',
+    subtitle: 'Choose a network and data bundle plan for instant delivery',
     accentBg: 'bg-orange-50',
     accentText: 'text-orange-700',
     accentBorder: 'border-orange-200',
@@ -153,7 +153,7 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
     validateLabel: '',
     ctaLabel: 'Purchase Data Bundle',
     quickAmounts: [],
-    helperTip: 'Select an operator to browse live Reloadly data plans and pricing.'
+    helperTip: 'Select an operator to browse available data plans and live pricing.'
   }
 };
 
@@ -248,10 +248,10 @@ export const UtilitiesTab = () => {
       } else if (res.data && res.data.success) {
         setProviders(res.data.providers || []);
       } else {
-        setProvidersError('Unable to load Reloadly operators. Please try again.');
+        setProvidersError('Unable to load payment operators. Please try again.');
       }
     } catch (err) {
-      setProvidersError(err instanceof Error ? err.message : 'Unable to load Reloadly operators.');
+      setProvidersError(err instanceof Error ? err.message : 'Unable to load payment operators.');
     } finally {
       setProvidersLoading(false);
     }
@@ -537,7 +537,7 @@ export const UtilitiesTab = () => {
             </div>
           </div>
           <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full bg-white border ${activeConfig.accentBorder} ${activeConfig.accentText}`}>
-            Powered by Reloadly
+            Instant Settlement
           </span>
         </div>
 
@@ -585,7 +585,7 @@ export const UtilitiesTab = () => {
           {providersLoading ? (
             <div className="flex items-center gap-2 py-12 text-xs text-[#666] justify-center">
               <Loader2 className="w-5 h-5 animate-spin text-[#ea580c]" />
-              <span>Loading Reloadly {activeConfig.title.toLowerCase()} providers...</span>
+              <span>Loading {activeConfig.title.toLowerCase()} providers...</span>
             </div>
           ) : providersError ? (
             <div className="bg-red-50 border border-red-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -607,9 +607,9 @@ export const UtilitiesTab = () => {
                 <ActiveIcon className="w-6 h-6" />
               </div>
               <div className="max-w-md mx-auto">
-                <p className="text-sm font-bold text-[#1a1a1a]">No active Reloadly billers for {activeConfig.title}</p>
+                <p className="text-sm font-bold text-[#1a1a1a]">No active billers for {activeConfig.title}</p>
                 <p className="text-xs text-[#666] mt-1">
-                  Reloadly returned 0 active Nigeria billers for this category right now. Ensure Utility Payments are enabled on your Reloadly account, or retry below.
+                  There are no active providers available for this category right now. Please check back shortly or retry below.
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={() => void loadProviders(selectedCategory)} className="rounded-xl">
@@ -810,7 +810,7 @@ export const UtilitiesTab = () => {
 
                   {plansLoading ? (
                     <div className="text-xs text-[#666] flex items-center gap-1.5 py-4">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" /> Fetching Reloadly data bundles...
+                      <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" /> Fetching data bundles...
                     </div>
                   ) : filteredDataPlans.length === 0 ? (
                     <p className="text-xs text-[#777] py-3">No matching data bundles found for this operator.</p>
@@ -907,7 +907,7 @@ export const UtilitiesTab = () => {
                 className="w-full h-13 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98]"
               >
                 {isPaying
-                  ? 'Processing via Reloadly...'
+                  ? 'Processing payment...'
                   : selectedCategory === 'data' && selectedPlanObj
                     ? `${activeConfig.ctaLabel} — ₦${parseFloat(selectedPlanObj.price).toLocaleString()}`
                     : amount && Number(amount) > 0
