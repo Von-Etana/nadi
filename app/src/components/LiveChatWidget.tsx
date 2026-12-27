@@ -99,6 +99,23 @@ export const LiveChatWidget: React.FC = () => {
     };
   }, [ticketId, isOpen]);
 
+  // Fallback lightweight poll while chat window is open so admin replies always appear
+  useEffect(() => {
+    if (!isOpen || !user) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await supportApi.getChatSession();
+        if (res.data?.success && res.data?.session) {
+          setTicketId(res.data.session.ticketId);
+          setMessages(res.data.session.messages || []);
+        }
+      } catch {
+        // Non-blocking fallback poll
+      }
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [isOpen, user]);
+
   const handleSendMessage = async (customMessage?: string) => {
     const text = (customMessage || inputText).trim();
     if (!text) return;
@@ -107,9 +124,18 @@ export const LiveChatWidget: React.FC = () => {
       setSending(true);
       if (!customMessage) setInputText('');
 
+      let activeTicketId = ticketId;
+      if (!activeTicketId) {
+        const sessionRes = await supportApi.getChatSession();
+        if (sessionRes.data?.success && sessionRes.data?.session?.ticketId) {
+          activeTicketId = sessionRes.data.session.ticketId;
+          setTicketId(activeTicketId);
+        }
+      }
+
       const res = await supportApi.sendChatMessage({
         message: text,
-        ticketId: ticketId || undefined
+        ticketId: activeTicketId || undefined
       });
 
       if (res.data?.success && res.data?.messages) {
@@ -134,10 +160,10 @@ export const LiveChatWidget: React.FC = () => {
   if (!user) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end">
+    <div className="fixed bottom-20 lg:bottom-5 right-4 sm:right-5 z-50 flex flex-col items-end">
       {/* Chat Drawer Window */}
       {isOpen && (
-        <div className="w-[360px] sm:w-[400px] h-[540px] bg-white rounded-3xl shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden mb-3 animate-in fade-in slide-in-from-bottom-5 duration-200">
+        <div className="w-[calc(100vw-2rem)] sm:w-[400px] h-[min(540px,72vh)] bg-white rounded-3xl shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden mb-3 animate-in fade-in slide-in-from-bottom-5 duration-200">
           {/* Chat Header */}
           <div className="bg-gradient-to-r from-orange-600 to-amber-600 p-4 text-white flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-3">

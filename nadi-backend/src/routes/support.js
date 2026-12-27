@@ -428,10 +428,13 @@ router.post('/chat/send', auth, [
       updatedReplies.push(botReply);
     }
 
+    const nextStatus = targetTicket.status === 'waiting_customer' ? 'open' : targetTicket.status;
+
     const { data: savedTicket, error: updateErr } = await supabase
       .from('support_tickets')
       .update({
         replies: updatedReplies,
+        status: nextStatus,
         updated_at: new Date().toISOString()
       })
       .eq('id', targetTicket.id)
@@ -439,6 +442,16 @@ router.post('/chat/send', auth, [
       .single();
 
     if (updateErr) throw updateErr;
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('admin').emit('support_chat_message', {
+        ticketId: savedTicket.id,
+        reference: savedTicket.reference,
+        userId: req.user.id,
+        message: userMessage
+      });
+    }
 
     res.json({
       success: true,

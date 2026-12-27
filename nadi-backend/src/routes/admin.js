@@ -1513,6 +1513,15 @@ router.post('/support/tickets/:id/reply', async (req, res) => {
       related_to: { table: 'support_tickets', id: ticket.id }
     }).catch(err => logger.error('Support reply notification error:', err));
 
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`user:${ticket.user_id}`).emit('support_chat_reply', {
+        ticketId: ticket.id,
+        reference: ticket.reference,
+        replies: ticket.replies
+      });
+    }
+
     res.json({ success: true, message: 'Support reply sent', ticket: sanitizeSupportTicket(ticket) });
   } catch (error) {
     logger.error('Admin reply support ticket error:', error);
