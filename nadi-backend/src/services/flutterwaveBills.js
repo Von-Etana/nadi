@@ -226,11 +226,28 @@ async function payBill({ providerId, category, customer, amount, reference }) {
   }
 }
 
+async function getBillStatus(reference) {
+  const secret = getSecretKey();
+  if (!secret) throw new Error('Bill payment provider is not configured');
+  const response = await axios.get(
+    `${FLUTTERWAVE_BASE_URL}/bills/${encodeURIComponent(String(reference || '').trim())}`,
+    {
+      headers: {
+        Authorization: `Bearer ${secret}`,
+        'Content-Type': 'application/json'
+      },
+      timeout: 15000
+    }
+  );
+  return response.data?.data || response.data || null;
+}
+
 module.exports = {
   isConfigured,
   parseFlwProviderId,
   getBillersByCategory,
   findBillerByProviderId,
   validateCustomer,
-  payBill
+  payBill,
+  getBillStatus
 };

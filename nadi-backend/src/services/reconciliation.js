@@ -2,6 +2,7 @@ const supabase = require('../utils/supabase');
 const logger = require('../utils/logger');
 const { reconcileGiftCard } = require('./giftcardPurchases');
 const reloadly = require('./reloadly');
+const flutterwaveBills = require('./flutterwaveBills');
 const quidaxService = require('./quidax');
 
 /**
@@ -40,7 +41,7 @@ async function reconcilePendingTransactions({ minAgeMinutes = 5, limit = 50 } = 
 
     const { data: staleTx } = await supabase
       .from('transactions')
-      .select('id, user_id, reference, type, category, amount, status, provider, crypto_details, created_at')
+      .select('id, user_id, reference, type, category, amount, status, provider, utility_details, crypto_details, created_at')
       .in('status', ['pending', 'processing'])
       .lte('created_at', cutoffIso)
       .order('created_at', { ascending: true })
@@ -67,23 +68,44 @@ async function reconcilePendingTransactions({ minAgeMinutes = 5, limit = 50 } = 
             summary.utilitiesReconciled += 1;
             continue;
           }
-        } else if (tx.type === 'utility_payment' && typeof reloadly.getBillTransactionByReference === 'function') {
-          const report = await reloadly.getBillTransactionByReference(tx.reference);
-          const status = String(report?.status || '').toUpperCase();
-          if (status === 'SUCCESSFUL') {
-            await supabase.from('transactions').update({ status: 'completed', completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', tx.id);
-            summary.utilitiesReconciled += 1;
-            continue;
-          }
-          if (['FAILED', 'REFUNDED'].includes(status)) {
-            await supabase.rpc('refund_wallet_debit', {
-              p_tx_id: tx.id,
-              p_user_id: tx.user_id,
-              p_amount: Number(tx.amount),
-              p_reason: 'Bill payment rejected on reconciliation'
-            });
-            summary.utilitiesReconciled += 1;
-            continue;
+        } else if (tx.type === 'utility_payment') {
+          const isFlw = Boolean(flutterwaveBills.parseFlwProviderId(tx.utility_details?.provider));
+          if (isFlw && typeof flutterwaveBills.getBillStatus === 'function') {
+            const report = await flutterwaveBills.getBillStatus(tx.reference);
+            const status = String(report?.status || '').toUpperCase();
+            if (status === 'SUCCESSFUL' || status === 'SUCCESS') {
+              await supabase.from('transactions').update({ status: 'completed', completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', tx.id);
+              summary.utilitiesReconciled += 1;
+              continue;
+            }
+            if (['FAILED', 'REFUNDED', 'ERROR'].includes(status)) {
+              await supabase.rpc('refund_wallet_debit', {
+                p_tx_id: tx.id,
+                p_user_id: tx.user_id,
+                p_amount: Number(tx.amount),
+                p_reason: 'Bill payment rejected on reconciliation'
+              });
+              summary.utilitiesReconciled += 1;
+              continue;
+            }
+          } else if (typeof reloadly.getBillTransactionByReference === 'function') {
+            const report = await reloadly.getBillTransactionByReference(tx.reference);
+            const status = String(report?.status || '').toUpperCase();
+            if (status === 'SUCCESSFUL') {
+              await supabase.from('transactions').update({ status: 'completed', completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', tx.id);
+              summary.utilitiesReconciled += 1;
+              continue;
+            }
+            if (['FAILED', 'REFUNDED'].includes(status)) {
+              await supabase.rpc('refund_wallet_debit', {
+                p_tx_id: tx.id,
+                p_user_id: tx.user_id,
+                p_amount: Number(tx.amount),
+                p_reason: 'Bill payment rejected on reconciliation'
+              });
+              summary.utilitiesReconciled += 1;
+              continue;
+            }
           }
         } else if (tx.type === 'withdrawal' && tx.provider?.name === 'quidax' && tx.provider?.reference && typeof quidaxService.getWithdrawal === 'function') {
           const { data: profile } = await supabase.from('users').select('preferences').eq('id', tx.user_id).maybeSingle();

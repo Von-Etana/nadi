@@ -697,6 +697,8 @@ export const UtilitiesTab = () => {
                         const chosen = visibleProviders.find((p) => p.id === nextId);
                         if (chosen?.fixedAmount && chosen.fixedAmount > 0) {
                           setAmount(String(chosen.fixedAmount));
+                        } else {
+                          setAmount('');
                         }
                       }}
                       className="w-full h-12 rounded-xl border border-[#e2e2e2] px-3 bg-white text-sm focus:outline-none focus:ring-1 focus:ring-[#ea580c] focus:border-[#ea580c]"
@@ -870,30 +872,37 @@ export const UtilitiesTab = () => {
                       max={activeProviderObj?.maxAmount || 500000}
                       placeholder="Enter amount"
                       value={amount}
+                      readOnly={Boolean(activeProviderObj?.fixedAmount && activeProviderObj.fixedAmount > 0)}
                       onChange={(e) => setAmount(e.target.value)}
-                      className="pl-8 h-12 rounded-xl border-[#e2e2e2]"
+                      className={`pl-8 h-12 rounded-xl border-[#e2e2e2] ${
+                        activeProviderObj?.fixedAmount && activeProviderObj.fixedAmount > 0
+                          ? 'bg-[#f5f5f5] font-bold text-[#1a1a1a]'
+                          : ''
+                      }`}
                       required
                     />
                   </div>
-
-                  {/* Category-Tailored Quick Amounts */}
-                  {quickAmounts.length > 0 && (
-                    <div className="flex gap-2 flex-wrap pt-1">
-                      {quickAmounts.map((amt) => (
-                        <button
-                          key={amt}
-                          type="button"
-                          onClick={() => setAmount(String(amt))}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                            amount === String(amt)
-                              ? 'bg-[#ea580c] text-white'
-                              : 'bg-[#f5f5f5] hover:bg-orange-100 hover:text-[#ea580c] text-[#555]'
-                          }`}
-                        >
-                          ₦{Number(amt).toLocaleString()}
-                        </button>
-                      ))}
-                    </div>
+                  {activeProviderObj?.fixedAmount && activeProviderObj.fixedAmount > 0 ? (
+                    <p className="text-[11px] text-[#666]">Fixed package price set by the provider.</p>
+                  ) : (
+                    quickAmounts.length > 0 && (
+                      <div className="flex gap-2 flex-wrap pt-1">
+                        {quickAmounts.map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setAmount(String(amt))}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                              amount === String(amt)
+                                ? 'bg-[#ea580c] text-white'
+                                : 'bg-[#f5f5f5] hover:bg-orange-100 hover:text-[#ea580c] text-[#555]'
+                            }`}
+                          >
+                            ₦{Number(amt).toLocaleString()}
+                          </button>
+                        ))}
+                      </div>
+                    )
                   )}
                 </div>
               )}
