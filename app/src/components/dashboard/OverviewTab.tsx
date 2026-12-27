@@ -39,7 +39,7 @@ export const OverviewTab = ({
     crypto: []
   });
   const [recentTransactions, setRecentTransactions] = useState<any[]>([]);
-  const [btcNgnPrice, setBtcNgnPrice] = useState<number | null>(null);
+  const [cryptoPrices, setCryptoPrices] = useState<Record<string, number>>({});
 
   useEffect(() => {
     const fetchData = async () => {
@@ -63,9 +63,14 @@ export const OverviewTab = ({
           setRecentTransactions(txRes.data.transactions || []);
         }
 
-        const liveBtc = Number(priceRes?.data?.prices?.BTC?.ngn);
-        if (Number.isFinite(liveBtc) && liveBtc > 0) {
-          setBtcNgnPrice(liveBtc);
+        const p = priceRes?.data?.prices;
+        if (p && typeof p === 'object') {
+          const parsed: Record<string, number> = {};
+          for (const sym of ['btc', 'eth', 'usdt']) {
+            const val = Number(p[sym.toUpperCase()]?.ngn);
+            if (Number.isFinite(val) && val > 0) parsed[sym] = val;
+          }
+          setCryptoPrices(parsed);
         }
       } catch (err) {
         console.error('Failed to load dashboard overview data:', err);
@@ -105,11 +110,23 @@ export const OverviewTab = ({
     { id: 'fuel', label: 'Order Fuel', icon: Fuel, color: 'bg-orange-500 hover:bg-orange-600', tab: 'fuel' },
   ];
 
-  // Calculate BTC equivalent or display standard placeholder values from the API
-  const getBtcBalance = () => {
-    const btc = balanceData.crypto.find(c => c.symbol?.toLowerCase() === 'btc');
-    return btc ? parseFloat(btc.balance) : 0.0;
+  const getCoinBalance = (symbol: string) => {
+    const entry = balanceData.crypto.find(c => c.symbol?.toLowerCase() === symbol.toLowerCase());
+    const val = entry ? parseFloat(entry.balance) : 0;
+    return Number.isFinite(val) ? val : 0;
   };
+
+  const cryptoHoldings = [
+    { symbol: 'BTC', key: 'btc', balance: getCoinBalance('btc'), decimals: 4 },
+    { symbol: 'ETH', key: 'eth', balance: getCoinBalance('eth'), decimals: 4 },
+    { symbol: 'USDT', key: 'usdt', balance: getCoinBalance('usdt'), decimals: 2 },
+  ];
+
+  const hasLiveCryptoPrices = Object.keys(cryptoPrices).length > 0;
+  const totalCryptoNgn = cryptoHoldings.reduce(
+    (sum, coin) => sum + coin.balance * (cryptoPrices[coin.key] || 0),
+    0
+  );
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -179,20 +196,36 @@ export const OverviewTab = ({
         <div className="bg-[#1a1a1a] rounded-3xl p-6 text-white relative overflow-hidden shadow-md">
           <div className="absolute top-0 right-0 w-40 h-40 bg-[#ea580c]/20 rounded-full -translate-y-1/2 translate-x-1/2" />
           <div className="relative z-10">
-            <p className="text-white/60 text-sm mb-1">Crypto Balance</p>
+            <p className="text-white/60 text-sm mb-1">Crypto Portfolio</p>
             <h2 className="text-3xl font-bold">
               {loading ? (
-                <span className="inline-block w-28 h-8 bg-white/15 animate-pulse rounded" />
+                <span className="inline-block w-36 h-8 bg-white/15 animate-pulse rounded" />
+              ) : !showBalance ? (
+                '₦*****'
+              ) : hasLiveCryptoPrices ? (
+                paymentService.formatAmount(totalCryptoNgn)
               ) : (
-                `${getBtcBalance().toFixed(4)} BTC`
+                '₦0.00'
               )}
             </h2>
-            <p className="text-white/60 text-sm mt-1">
-              {btcNgnPrice !== null
-                ? `≈ ₦${((getBtcBalance() * btcNgnPrice) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : 'Live rate loading...'}
-            </p>
-            <div className="flex gap-3 mt-6">
+            <div className="grid grid-cols-3 gap-2 mt-3">
+              {cryptoHoldings.map((coin) => (
+                <div
+                  key={coin.symbol}
+                  className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-1.5 min-w-0"
+                >
+                  <p className="text-[10px] font-semibold text-white/50">{coin.symbol}</p>
+                  <p className="text-xs font-bold text-white truncate">
+                    {loading
+                      ? '...'
+                      : showBalance
+                        ? coin.balance.toFixed(coin.decimals)
+                        : '****'}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-3 mt-5">
               <button 
                 onClick={() => setActiveTab('crypto')}
                 className="flex items-center gap-2 px-4 py-2.5 bg-[#ea580c] text-white rounded-xl text-sm font-semibold hover:bg-[#c2410c] active:scale-[0.98] transition-all"
