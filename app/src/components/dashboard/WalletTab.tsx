@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { 
   CreditCard, 
   Building2, 
@@ -34,7 +34,7 @@ export const WalletTab = ({
   setShowBalance,
   onVerifyBvn
 }: WalletTabProps) => {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const {
     pinModalOpen,
     pinModalTitle,
@@ -132,8 +132,10 @@ export const WalletTab = ({
     return () => { cancelled = true; };
   }, [activeMethod, selectedCrypto, cryptoAddressRetry]);
 
-  const fetchVirtualAccount = async () => {
-    if (!user?.bvnVerified) {
+  const hasBvnReady = Boolean(user?.bvnVerified || user?.hasBvn);
+
+  const fetchVirtualAccount = useCallback(async () => {
+    if (!hasBvnReady) {
       setVirtualAccount(null);
       setVirtualAccountLoading(false);
       return;
@@ -144,6 +146,9 @@ export const WalletTab = ({
       const res = await walletApi.getVirtualAccount();
       if (res.data && res.data.success && res.data.virtualAccount) {
         setVirtualAccount(res.data.virtualAccount);
+        if (!user?.bvnVerified) {
+          updateUser({ bvnVerified: true });
+        }
       } else {
         setVirtualAccount(null);
         setVirtualAccountError(res.error || res.data?.message || 'Unable to generate your dedicated bank account right now.');
@@ -154,7 +159,7 @@ export const WalletTab = ({
     } finally {
       setVirtualAccountLoading(false);
     }
-  };
+  }, [hasBvnReady, user?.bvnVerified, updateUser]);
 
   const loadBanks = async () => {
     setBanksLoading(true);
@@ -177,9 +182,9 @@ export const WalletTab = ({
 
   useEffect(() => {
     fetchWalletDetails();
-    fetchVirtualAccount();
+    void fetchVirtualAccount();
     loadBanks();
-  }, [user]);
+  }, [user, fetchVirtualAccount]);
 
   // Resolve account number
   useEffect(() => {
@@ -504,7 +509,7 @@ export const WalletTab = ({
                     {copiedVirtualAcc ? 'Account Number Copied!' : 'Copy Account Number'}
                   </button>
                 </div>
-              ) : !user?.bvnVerified ? (
+              ) : !hasBvnReady ? (
                 <div className="flex flex-col items-center gap-3 py-4 text-center">
                   <ShieldCheck className="w-7 h-7 text-amber-600" />
                   <p className="text-sm font-semibold">Verify your BVN first</p>

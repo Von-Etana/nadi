@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { authApi, notificationsApi } from '@/services/api';
+import { authApi, notificationsApi, walletApi } from '@/services/api';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -810,9 +810,16 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                   setBvnLoading(true);
                   const res = await authApi.submitBvn(bvnInput.trim());
                   if (res.data?.success) {
-                    toast.success(res.data.message || 'BVN submitted');
-                    updateUser({ kycStatus: res.data.kycStatus, bvnVerified: res.data.bvnVerified });
+                    updateUser({ kycStatus: res.data.kycStatus, bvnVerified: res.data.bvnVerified, hasBvn: true });
                     setBvnInput('');
+                    // Immediately generate dedicated virtual account using the submitted BVN
+                    const vaRes = await walletApi.getVirtualAccount().catch(() => null);
+                    if (vaRes?.data?.success && vaRes.data.virtualAccount?.accountNumber) {
+                      updateUser({ bvnVerified: true, hasBvn: true });
+                      toast.success('BVN verified and your dedicated bank account is ready in My Wallet!');
+                    } else {
+                      toast.success(res.data.message || 'BVN saved! Open My Wallet to generate your bank account.');
+                    }
                   } else {
                     toast.error(res.error || 'Failed to submit BVN');
                   }
