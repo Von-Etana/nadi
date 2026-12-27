@@ -3,7 +3,6 @@ import {
   BarChart3,
   CheckCircle,
   Coins,
-  CreditCard,
   Download,
   Eye,
   Fuel,
@@ -77,6 +76,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { adminApi } from '@/services/api';
 import { AdminLoansPanel } from '@/components/admin/AdminLoansPanel';
+import { AdminCustomerDetailView } from '@/components/admin/AdminCustomerDetailView';
 import { supabase } from '@/lib/supabase';
 
 type AdminTab = 'dashboard' | 'operations' | 'loans' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
@@ -400,41 +400,14 @@ const AdminDashboard = () => {
   const [fuelForm, setFuelForm] = useState(initialFuelForm);
   const [giftCardForm, setGiftCardForm] = useState(initialGiftCardForm);
 
-  // User management & wallet adjustment modal
-  const [selectedUserForModal, setSelectedUserForModal] = useState<AdminUser | null>(null);
-  const [selectedUserDetail, setSelectedUserDetail] = useState<any>(null);
-  const [userModalLoading, setUserModalLoading] = useState(false);
-  const [walletAdjForm, setWalletAdjForm] = useState<{ type: 'credit' | 'debit'; amount: string; reason: string }>({
-    type: 'credit',
-    amount: '',
-    reason: ''
-  });
+  // Selected customer for full-width in-place Profile & Wallet Control view
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
 
   // Transaction detail & resolution modal
   const [selectedTxForModal, setSelectedTxForModal] = useState<TransactionRow | null>(null);
   const [txStatusUpdate, setTxStatusUpdate] = useState<{ status: string; note: string }>({
     status: 'completed',
     note: ''
-  });
-  const [userEditForm, setUserEditForm] = useState({
-    firstName: '',
-    lastName: '',
-    phone: '',
-    accountType: 'individual',
-    role: 'user',
-    isEmailVerified: false,
-    isPhoneVerified: false,
-    walletFrozen: false,
-    freezeReason: '',
-    dailyTransfer: 500000,
-    dailyWithdrawal: 1000000,
-    singleTransfer: 200000
-  });
-  const [notifyForm, setNotifyForm] = useState({
-    title: '',
-    message: '',
-    sendEmail: true,
-    sendSms: false
   });
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [broadcastForm, setBroadcastForm] = useState({
@@ -743,157 +716,6 @@ const AdminDashboard = () => {
       await loadAdminData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update user');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const openUserModal = async (row: AdminUser) => {
-    setSelectedUserForModal(row);
-    setSelectedUserDetail(null);
-    setWalletAdjForm({ type: 'credit', amount: '', reason: '' });
-    setNotifyForm({ title: '', message: '', sendEmail: true, sendSms: false });
-    try {
-      setUserModalLoading(true);
-      const res = await adminApi.getUser(row.id);
-      if (res.data) {
-        setSelectedUserDetail(res.data);
-        const u = res.data.user || row;
-        const w = res.data.wallet || {};
-        setUserEditForm({
-          firstName: u.first_name || '',
-          lastName: u.last_name || '',
-          phone: u.phone || '',
-          accountType: u.account_type || 'individual',
-          role: u.role || 'user',
-          isEmailVerified: Boolean(u.is_email_verified),
-          isPhoneVerified: Boolean(u.is_phone_verified),
-          walletFrozen: Boolean(w.is_frozen),
-          freezeReason: w.freeze_reason || '',
-          dailyTransfer: Number(w.limits?.dailyTransfer ?? 500000),
-          dailyWithdrawal: Number(w.limits?.dailyWithdrawal ?? 1000000),
-          singleTransfer: Number(w.limits?.singleTransfer ?? 200000)
-        });
-      }
-    } catch {
-      toast.error('Failed to load user details');
-    } finally {
-      setUserModalLoading(false);
-    }
-  };
-
-  const handleSaveUserManagement = async () => {
-    if (!selectedUserForModal) return;
-    try {
-      setActionLoading(true);
-      const res = await adminApi.updateUser(selectedUserForModal.id, {
-        firstName: userEditForm.firstName,
-        lastName: userEditForm.lastName,
-        phone: userEditForm.phone,
-        accountType: userEditForm.accountType,
-        role: userEditForm.role,
-        isEmailVerified: userEditForm.isEmailVerified,
-        isPhoneVerified: userEditForm.isPhoneVerified,
-        walletFrozen: userEditForm.walletFrozen,
-        freezeReason: userEditForm.freezeReason,
-        limits: {
-          ...(selectedUserDetail?.wallet?.limits || {}),
-          dailyTransfer: Number(userEditForm.dailyTransfer) || 500000,
-          dailyWithdrawal: Number(userEditForm.dailyWithdrawal) || 1000000,
-          singleTransfer: Number(userEditForm.singleTransfer) || 200000
-        }
-      });
-      if (res.data?.success) {
-        toast.success('Customer profile & wallet controls updated');
-        const refreshed = await adminApi.getUser(selectedUserForModal.id);
-        setSelectedUserDetail(refreshed.data || null);
-        if (refreshed.data?.user) setSelectedUserForModal(refreshed.data.user);
-        await loadAdminData();
-      } else {
-        toast.error(res.error || 'Failed to update customer');
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update customer');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleResetUserPin = async () => {
-    if (!selectedUserForModal) return;
-    try {
-      setActionLoading(true);
-      const res = await adminApi.resetUserPin(selectedUserForModal.id);
-      if (res.data?.success) {
-        toast.success(res.data.message || 'Transaction PIN reset');
-      } else {
-        toast.error(res.error || 'Failed to reset PIN');
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to reset PIN');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleSendDirectNotification = async () => {
-    if (!selectedUserForModal || !notifyForm.title.trim() || !notifyForm.message.trim()) {
-      toast.error('Title and message are required');
-      return;
-    }
-    try {
-      setActionLoading(true);
-      const res = await adminApi.sendUserNotification(selectedUserForModal.id, {
-        title: notifyForm.title.trim(),
-        message: notifyForm.message.trim(),
-        sendEmail: notifyForm.sendEmail,
-        sendSms: notifyForm.sendSms
-      });
-      if (res.data?.success) {
-        toast.success('Notification sent to customer');
-        setNotifyForm({ title: '', message: '', sendEmail: true, sendSms: false });
-      } else {
-        toast.error(res.error || 'Failed to send notification');
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to send notification');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleWalletAdjustment = async () => {
-    if (!selectedUserForModal) return;
-    const amountNum = Number(walletAdjForm.amount);
-    if (!amountNum || amountNum <= 0) {
-      toast.error('Please enter a valid adjustment amount');
-      return;
-    }
-    if (!walletAdjForm.reason.trim()) {
-      toast.error('A reason for this adjustment is required');
-      return;
-    }
-
-    try {
-      setActionLoading(true);
-      const res = await adminApi.adjustUserWallet(selectedUserForModal.id, {
-        type: walletAdjForm.type,
-        amount: amountNum,
-        reason: walletAdjForm.reason.trim()
-      });
-
-      if (res.data?.success) {
-        toast.success(`Wallet successfully ${walletAdjForm.type}ed: ₦${amountNum.toLocaleString()}`);
-        setWalletAdjForm({ type: 'credit', amount: '', reason: '' });
-        // Refresh details
-        const refreshed = await adminApi.getUser(selectedUserForModal.id);
-        setSelectedUserDetail(refreshed.data || null);
-        await loadAdminData();
-      } else {
-        toast.error(res.error || 'Wallet adjustment failed');
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Wallet adjustment failed');
     } finally {
       setActionLoading(false);
     }
@@ -1645,7 +1467,16 @@ const AdminDashboard = () => {
                 </div>
               )}
 
-              {activeTab === 'users' && (
+              {activeTab === 'users' && selectedCustomerId && (
+                <AdminCustomerDetailView
+                  userId={selectedCustomerId}
+                  isSuperAdmin={user?.role === 'super_admin'}
+                  onBack={() => setSelectedCustomerId(null)}
+                  onUpdated={() => void loadAdminData()}
+                />
+              )}
+
+              {activeTab === 'users' && !selectedCustomerId && (
                 <Card>
                   <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                     <CardTitle>Customer Management & Wallets</CardTitle>
@@ -1717,7 +1548,7 @@ const AdminDashboard = () => {
                             </TableCell>
                             <TableCell>{formatDate(row.created_at)}</TableCell>
                             <TableCell className="space-x-2 text-right">
-                              <Button size="sm" onClick={() => openUserModal(row)}>
+                              <Button size="sm" onClick={() => setSelectedCustomerId(row.id)}>
                                 <Eye className="h-4 w-4" />
                                 Manage
                               </Button>
@@ -2271,331 +2102,6 @@ const AdminDashboard = () => {
           )}
         </section>
       </main>
-
-      {/* User Details & Wallet Control Modal */}
-      <Dialog open={!!selectedUserForModal} onOpenChange={(open) => !open && setSelectedUserForModal(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center justify-between">
-              <span>Customer Profile & Wallet Control</span>
-              {selectedUserForModal && (
-                <Badge className={statusClass(selectedUserForModal.kyc_status)}>
-                  KYC: {selectedUserForModal.kyc_status?.toUpperCase() || 'PENDING'}
-                </Badge>
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {selectedUserForModal ? `${userName(selectedUserForModal)} · ${selectedUserForModal.email}` : ''}
-            </DialogDescription>
-          </DialogHeader>
-
-          {userModalLoading ? (
-            <div className="py-12 flex justify-center"><Loader2 className="h-8 w-8 animate-spin text-[#ea580c]" /></div>
-          ) : selectedUserForModal && (
-            <div className="space-y-6">
-              {/* User Overview Stats */}
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 font-semibold">Wallet Balance</p>
-                  <p className="text-2xl font-black text-emerald-600 mt-1">
-                    {formatCurrency(Number(selectedUserDetail?.wallet?.naira_balance ?? selectedUserDetail?.wallet?.balance ?? 0))}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Account: {selectedUserDetail?.wallet?.virtual_account?.accountNumber || selectedUserDetail?.wallet?.account_number || 'Virtual pending'}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 font-semibold">Verification &amp; BVN</p>
-                  <p className="text-sm font-bold text-slate-800 mt-1">
-                    {selectedUserDetail?.user?.bvn_verified ? 'BVN Verified' : selectedUserDetail?.user?.has_bvn ? `BVN Pending (***${selectedUserDetail?.user?.bvn_last4})` : 'No BVN submitted'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Email: {selectedUserDetail?.user?.is_email_verified ? 'Verified' : 'Unverified'} · Phone: {selectedUserDetail?.user?.is_phone_verified ? 'Verified' : 'Unverified'}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 font-semibold">Account Status</p>
-                  <p className={`text-sm font-bold mt-1 ${selectedUserForModal.is_active ? 'text-emerald-600' : 'text-red-600'}`}>
-                    {selectedUserForModal.is_active ? 'Active Customer' : 'Suspended Account'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Wallet: {selectedUserDetail?.wallet?.is_frozen ? 'FROZEN' : 'Active'} · Joined {formatDate(selectedUserForModal.created_at)}
-                  </p>
-                </div>
-              </div>
-
-              {/* Full Profile, Role & Wallet Freeze/Limits Controls */}
-              <Card>
-                <CardHeader className="py-3">
-                  <CardTitle className="text-sm font-bold text-slate-900">Profile, Role &amp; Wallet Controls</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4 pt-0">
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <Label>First Name</Label>
-                      <Input value={userEditForm.firstName} onChange={(e) => setUserEditForm(prev => ({ ...prev, firstName: e.target.value }))} />
-                    </div>
-                    <div>
-                      <Label>Last Name</Label>
-                      <Input value={userEditForm.lastName} onChange={(e) => setUserEditForm(prev => ({ ...prev, lastName: e.target.value }))} />
-                    </div>
-                    <div>
-                      <Label>Phone</Label>
-                      <Input value={userEditForm.phone} onChange={(e) => setUserEditForm(prev => ({ ...prev, phone: e.target.value }))} />
-                    </div>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-4">
-                    <div>
-                      <Label>Role</Label>
-                      <Select value={userEditForm.role} onValueChange={(role) => setUserEditForm(prev => ({ ...prev, role }))}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="user">User</SelectItem>
-                          <SelectItem value="driver">Driver</SelectItem>
-                          <SelectItem value="admin">Admin</SelectItem>
-                          <SelectItem value="super_admin">Super Admin</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label>Account Type</Label>
-                      <Select value={userEditForm.accountType} onValueChange={(accountType) => setUserEditForm(prev => ({ ...prev, accountType }))}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="individual">Individual</SelectItem>
-                          <SelectItem value="business">Business</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 mt-5">
-                      <span className="text-xs font-semibold">Email Verified</span>
-                      <Switch checked={userEditForm.isEmailVerified} onCheckedChange={(checked) => setUserEditForm(prev => ({ ...prev, isEmailVerified: checked }))} />
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 mt-5">
-                      <span className="text-xs font-semibold">Phone Verified</span>
-                      <Switch checked={userEditForm.isPhoneVerified} onCheckedChange={(checked) => setUserEditForm(prev => ({ ...prev, isPhoneVerified: checked }))} />
-                    </div>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-3 pt-2 border-t border-slate-100">
-                    <div>
-                      <Label>Daily Transfer Limit (₦)</Label>
-                      <Input type="number" value={userEditForm.dailyTransfer} onChange={(e) => setUserEditForm(prev => ({ ...prev, dailyTransfer: Number(e.target.value) }))} />
-                    </div>
-                    <div>
-                      <Label>Daily Withdrawal Limit (₦)</Label>
-                      <Input type="number" value={userEditForm.dailyWithdrawal} onChange={(e) => setUserEditForm(prev => ({ ...prev, dailyWithdrawal: Number(e.target.value) }))} />
-                    </div>
-                    <div>
-                      <Label>Single Transfer Limit (₦)</Label>
-                      <Input type="number" value={userEditForm.singleTransfer} onChange={(e) => setUserEditForm(prev => ({ ...prev, singleTransfer: Number(e.target.value) }))} />
-                    </div>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2 items-end">
-                    <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">Freeze Wallet</p>
-                        <p className="text-[11px] text-slate-500">Block outgoing transfers and withdrawals</p>
-                      </div>
-                      <Switch checked={userEditForm.walletFrozen} onCheckedChange={(checked) => setUserEditForm(prev => ({ ...prev, walletFrozen: checked }))} />
-                    </div>
-                    <div>
-                      <Label>Freeze Reason</Label>
-                      <Input
-                        placeholder="Optional reason when wallet is frozen"
-                        value={userEditForm.freezeReason}
-                        onChange={(e) => setUserEditForm(prev => ({ ...prev, freezeReason: e.target.value }))}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" disabled={actionLoading} onClick={handleSaveUserManagement}>
-                      {actionLoading ? 'Saving...' : 'Save Profile & Wallet Controls'}
-                    </Button>
-                    <Button size="sm" variant="outline" disabled={actionLoading} onClick={handleResetUserPin}>
-                      Reset Transaction PIN
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Manual Wallet Adjustment Console */}
-              <Card className="border-orange-200 bg-orange-50/20">
-                <CardHeader className="py-3">
-                  <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <CreditCard className="h-4 w-4 text-[#ea580c]" />
-                    Manual Wallet Balance Adjustment
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3 pt-0">
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <Label>Adjustment Type</Label>
-                      <Select
-                        value={walletAdjForm.type}
-                        onValueChange={(type: 'credit' | 'debit') => setWalletAdjForm(prev => ({ ...prev, type }))}
-                      >
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="credit">Credit Balance (+)</SelectItem>
-                          <SelectItem value="debit">Debit Balance (-)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label>Amount (NGN)</Label>
-                      <Input
-                        type="number"
-                        placeholder="e.g. 5000"
-                        value={walletAdjForm.amount}
-                        onChange={(e) => setWalletAdjForm(prev => ({ ...prev, amount: e.target.value }))}
-                      />
-                    </div>
-                    <div>
-                      <Label>Reason / Note</Label>
-                      <Input
-                        placeholder="Reason for adjustment"
-                        value={walletAdjForm.reason}
-                        onChange={(e) => setWalletAdjForm(prev => ({ ...prev, reason: e.target.value }))}
-                      />
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    disabled={actionLoading || !walletAdjForm.amount || !walletAdjForm.reason}
-                    onClick={handleWalletAdjustment}
-                    className="bg-[#ea580c] hover:bg-[#c2410c] text-white"
-                  >
-                    {actionLoading ? 'Processing...' : `Apply ${walletAdjForm.type.toUpperCase()} Adjustment`}
-                  </Button>
-                </CardContent>
-              </Card>
-
-              {/* Quick KYC Controls & Submitted Documents */}
-              <div className="space-y-3 p-4 rounded-xl border border-slate-200 bg-white">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-sm">KYC &amp; BVN Verification</p>
-                    <p className="text-xs text-slate-500">Review submitted identity documents before approving</p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-emerald-700 hover:bg-emerald-50"
-                      disabled={actionLoading || selectedUserForModal.kyc_status === 'verified'}
-                      onClick={() => handleUserUpdate(selectedUserForModal, { kycStatus: 'verified' })}
-                    >
-                      <CheckCircle className="h-4 w-4" />
-                      Verify KYC
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-red-700 hover:bg-red-50"
-                      disabled={actionLoading || selectedUserForModal.kyc_status === 'rejected'}
-                      onClick={() => handleUserUpdate(selectedUserForModal, { kycStatus: 'rejected' })}
-                    >
-                      <XCircle className="h-4 w-4" />
-                      Reject KYC
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant={selectedUserForModal.is_active ? 'destructive' : 'outline'}
-                      disabled={actionLoading}
-                      onClick={() => handleUserUpdate(selectedUserForModal, { isActive: !selectedUserForModal.is_active })}
-                    >
-                      {selectedUserForModal.is_active ? 'Suspend Account' : 'Activate Account'}
-                    </Button>
-                  </div>
-                </div>
-                {Array.isArray(selectedUserDetail?.user?.kyc_documents) && selectedUserDetail.user.kyc_documents.length > 0 ? (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    {selectedUserDetail.user.kyc_documents.map((doc: any, idx: number) => (
-                      <div key={doc.id || idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                        <div>
-                          <span className="font-bold uppercase">{String(doc.idType || 'ID').replaceAll('_', ' ')}</span>
-                          <span className="ml-2 font-mono text-slate-600">{doc.idNumber}</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          {(() => {
-                            const rawUrl = String(doc.documentUrl || '').trim();
-                            const isSafeUrl = /^https?:\/\//i.test(rawUrl);
-                            return isSafeUrl ? (
-                              <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="text-[#ea580c] font-semibold hover:underline">
-                                View Document
-                              </a>
-                            ) : null;
-                          })()}
-                          <span className="text-slate-400">{doc.submittedAt ? formatDate(doc.submittedAt) : ''}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-400">No KYC ID documents uploaded yet.</p>
-                )}
-              </div>
-
-              {/* Send Direct Notification */}
-              <Card>
-                <CardHeader className="py-3">
-                  <CardTitle className="text-sm font-bold text-slate-900">Send Direct Customer Notification</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3 pt-0">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Input placeholder="Notification title" value={notifyForm.title} onChange={(e) => setNotifyForm(prev => ({ ...prev, title: e.target.value }))} />
-                    <div className="flex items-center gap-4 px-2">
-                      <label className="flex items-center gap-2 text-xs font-medium">
-                        <Switch checked={notifyForm.sendEmail} onCheckedChange={(checked) => setNotifyForm(prev => ({ ...prev, sendEmail: checked }))} /> Email
-                      </label>
-                      <label className="flex items-center gap-2 text-xs font-medium">
-                        <Switch checked={notifyForm.sendSms} onCheckedChange={(checked) => setNotifyForm(prev => ({ ...prev, sendSms: checked }))} /> SMS
-                      </label>
-                    </div>
-                  </div>
-                  <Textarea placeholder="Message body..." value={notifyForm.message} onChange={(e) => setNotifyForm(prev => ({ ...prev, message: e.target.value }))} />
-                  <Button size="sm" variant="outline" disabled={actionLoading || !notifyForm.title.trim() || !notifyForm.message.trim()} onClick={handleSendDirectNotification}>
-                    Send Notification
-                  </Button>
-                </CardContent>
-              </Card>
-
-              {/* Recent Activity for this User */}
-              <div>
-                <h4 className="font-bold text-sm text-slate-900 mb-2">Recent Customer Transactions</h4>
-                {selectedUserDetail?.recentTransactions?.length ? (
-                  <div className="rounded-lg border border-slate-200 overflow-hidden">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Reference</TableHead>
-                          <TableHead>Type</TableHead>
-                          <TableHead>Amount</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead>Date</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {selectedUserDetail.recentTransactions.map((tx: any) => (
-                          <TableRow key={tx.id}>
-                            <TableCell className="font-mono text-xs">{tx.reference || tx.id}</TableCell>
-                            <TableCell className="capitalize text-xs">{tx.type?.replaceAll('_', ' ')}</TableCell>
-                            <TableCell className="font-semibold text-xs">{formatCurrency(tx.amount)}</TableCell>
-                            <TableCell><Badge className={statusClass(tx.status)}>{tx.status}</Badge></TableCell>
-                            <TableCell className="text-xs text-slate-500">{formatDate(tx.created_at)}</TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500 py-3 text-center border border-dashed rounded-lg">No recent transactions recorded for this customer.</p>
-                )}
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
 
       {/* Transaction Detail & Resolution Modal */}
       <Dialog open={!!selectedTxForModal} onOpenChange={(open) => !open && setSelectedTxForModal(null)}>

@@ -227,25 +227,26 @@ router.get('/users/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    // Remove secrets
+    // Remove secrets while preserving safe boolean indicators
     const hasBvn = /^\d{11}$/.test(user.bvn_number || '');
     const bvnLast4 = hasBvn ? String(user.bvn_number).slice(-4) : null;
+    const twoFactorEnabled = Boolean(user.two_factor_auth?.enabled);
+    const hasTransactionPin = Boolean(user.transaction_pin);
     delete user.transaction_pin;
     delete user.two_factor_auth;
     delete user.bvn_number;
 
-    const { data: wallet } = await supabase
-      .from('wallets')
-      .select('*')
-      .eq('user_id', user.id)
-      .maybeSingle();
+    const [walletRes, txRes, loansRes, ticketsRes] = await Promise.all([
+      supabase.from('wallets').select('*').eq('user_id', user.id).maybeSingle(),
+      supabase.from('transactions').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(25),
+      supabase.from('crypto_loans').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(20),
+      supabase.from('support_tickets').select('id, reference, subject, category, priority, status, created_at, updated_at').eq('user_id', user.id).order('updated_at', { ascending: false }).limit(10)
+    ]);
 
-    const { data: recentTransactions } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(10);
+    const wallet = walletRes.data || null;
+    const recentTransactions = txRes.data || [];
+    const loans = loansRes.error ? [] : (loansRes.data || []);
+    const supportTickets = ticketsRes.error ? [] : (ticketsRes.data || []);
 
     const kycDocuments = await Promise.all((Array.isArray(user.kyc_documents) ? user.kyc_documents : []).map(async (document) => {
       if (!document.documentPath?.startsWith(`${user.id}/`)) return document;
@@ -259,10 +260,14 @@ router.get('/users/:id', async (req, res) => {
         ...user,
         kyc_documents: kycDocuments,
         has_bvn: hasBvn,
-        bvn_last4: bvnLast4
+        bvn_last4: bvnLast4,
+        two_factor_enabled: twoFactorEnabled,
+        has_transaction_pin: hasTransactionPin
       },
       wallet,
-      recentTransactions
+      recentTransactions,
+      loans,
+      supportTickets
     });
   } catch (error) {
     logger.error('Admin get user error:', error);
