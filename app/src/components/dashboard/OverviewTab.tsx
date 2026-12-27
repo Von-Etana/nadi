@@ -111,11 +111,20 @@ export const OverviewTab = ({
     return btc ? parseFloat(btc.balance) : 0.0;
   };
 
+  const getGreeting = () => {
+    const hour = new Date().getHours();
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Welcome */}
       <div>
-        <h1 className="text-2xl font-bold text-[#1a1a1a]">Good afternoon! 👋</h1>
+        <h1 className="text-2xl font-bold text-[#1a1a1a]">
+          {getGreeting()}{user?.firstName ? `, ${user.firstName}` : ''}
+        </h1>
         <p className="text-[#666]">Here is what is happening with your account today.</p>
       </div>
 

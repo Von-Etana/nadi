@@ -49,7 +49,11 @@ const Dashboard = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, logout, updateUser } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const validTabs: TabType[] = ['overview', 'wallet', 'cards', 'delivery', 'utilities', 'giftcards', 'crypto', 'loans', 'fuel', 'history', 'settings'];
+  const initialTabParam = searchParams.get('tab') as TabType | null;
+  const [activeTab, setActiveTab] = useState<TabType>(
+    initialTabParam && validTabs.includes(initialTabParam) ? initialTabParam : 'overview'
+  );
   const [showBalance, setShowBalance] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationItems, setNotificationItems] = useState<any[]>([]);

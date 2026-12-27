@@ -134,7 +134,7 @@ describe('Wallet Router Test Suite', () => {
   // POST /fund tests
   // ==========================================
   describe('POST /fund', () => {
-    it('should initialize wallet funding for Flutterwave checkout without external initialization calls', async () => {
+    it('should initialize wallet funding and return hosted checkout link', async () => {
       supabase.from = jest.fn(() => ({
         insert: jest.fn(() => ({
           select: jest.fn(() => ({
@@ -149,13 +149,28 @@ describe('Wallet Router Test Suite', () => {
           }))
         }))
       }));
+      axios.post.mockResolvedValue({
+        data: {
+          status: 'success',
+          data: { link: 'https://checkout.flutterwave.com/v3/hosted/pay/test-link' }
+        }
+      });
 
       setupMockReqRes({ amount: 10000, method: 'card', provider: 'flutterwave' });
       const fundHandler = getRouteHandler('/fund', 'post');
 
       await fundHandler(req, res);
 
-      expect(axios.post).not.toHaveBeenCalled();
+      expect(axios.post).toHaveBeenCalledWith(
+        'https://api.flutterwave.com/v3/payments',
+        expect.objectContaining({
+          tx_ref: 'FND-123456-ABCDEF',
+          amount: 10000,
+          currency: 'NGN',
+          payment_options: 'card'
+        }),
+        expect.any(Object)
+      );
       expect(res.json).toHaveBeenCalledWith({
         success: true,
         message: 'Payment initialized',
@@ -167,7 +182,9 @@ describe('Wallet Router Test Suite', () => {
         payment: {
           provider: 'flutterwave',
           txRef: 'FND-123456-ABCDEF',
-          reference: 'FND-123456-ABCDEF'
+          reference: 'FND-123456-ABCDEF',
+          paymentLink: 'https://checkout.flutterwave.com/v3/hosted/pay/test-link',
+          publicKey: null
         }
       });
     });

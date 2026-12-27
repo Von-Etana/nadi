@@ -213,9 +213,54 @@ export const WalletTab = ({
     }
   }, [accountNumber, selectedBank]);
 
-  // Handle funding via Flutterwave
+  // Verify return from hosted Card / USSD checkout (?tx_ref=...&transaction_id=...&status=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const txRef = params.get('tx_ref');
+    const transactionId = params.get('transaction_id') || undefined;
+    const status = (params.get('status') || '').toLowerCase();
+    if (!txRef) return;
+
+    const cleanUrl = () => {
+      const next = new URLSearchParams(window.location.search);
+      next.delete('tx_ref');
+      next.delete('transaction_id');
+      next.delete('status');
+      const qs = next.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    };
+
+    if (status === 'cancelled' || status === 'canceled') {
+      toast.info('Payment was cancelled.');
+      cleanUrl();
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await walletApi.verifyFunding({ txRef, transactionId });
+        if (cancelled) return;
+        if (res.data?.success) {
+          toast.success(res.data.message || 'Wallet funded successfully!');
+          await fetchWalletDetails();
+        } else {
+          toast.error(res.error || res.data?.message || 'Payment verification pending. Please refresh shortly.');
+        }
+      } catch {
+        if (!cancelled) toast.error('Could not verify payment right now. Please refresh your balance.');
+      } finally {
+        cleanUrl();
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, []);
+
+  // Handle funding via hosted checkout (primary) or inline modal (fallback)
   const handleFundWallet = async () => {
-    if (!fundAmount || isNaN(parseFloat(fundAmount)) || parseFloat(fundAmount) < 100) {
+    const parsedAmount = parseFloat(fundAmount);
+    if (!fundAmount || isNaN(parsedAmount) || parsedAmount < 100) {
       toast.error('Please enter a valid amount (minimum ₦100)');
       return;
     }
@@ -225,31 +270,42 @@ export const WalletTab = ({
 
       // 1. Initialize fund transaction on the backend
       const fundResponse: any = await walletApi.fundWallet({
-        amount: parseFloat(fundAmount),
+        amount: parsedAmount,
         method: activeMethod === 'ussd' ? 'ussd' : 'card',
         provider: 'flutterwave'
       });
-      const payload = fundResponse?.data ?? fundResponse;
+      const payload = fundResponse?.data;
 
       if (!payload || !payload.success || !payload.transaction?.reference) {
         throw new Error(fundResponse?.error || payload?.message || 'Failed to initialize funding');
       }
 
       const txRef = payload.transaction.reference;
-      
-      // 2. Open Checkout Modal focused on the selected payment method (card or ussd)
+      const paymentLink = payload.payment?.paymentLink;
+
+      // 2. Prefer secure hosted checkout URL (immune to CSP/public-key mismatches)
+      if (paymentLink && typeof paymentLink === 'string') {
+        window.location.assign(paymentLink);
+        return;
+      }
+
+      // 3. Fallback to inline checkout modal
       await paymentService.flutterwave.pay({
         txRef,
-        amount: parseFloat(fundAmount),
+        amount: parsedAmount,
         email: user?.email || '',
-        name: `${user?.firstName} ${user?.lastName}`,
+        name: `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.email || 'Kerma User',
         phone: user?.phone,
+        publicKey: payload.payment?.publicKey || undefined,
         paymentOptions: activeMethod === 'ussd' ? 'ussd' : 'card',
-        onSuccess: () => {
+        onSuccess: async (resp) => {
           setFundAmount('');
-          // Re-fetch balance
-          fetchWalletDetails();
-          toast.success(`Successfully funded wallet with ₦${parseFloat(fundAmount).toLocaleString()}`);
+          await walletApi.verifyFunding({
+            txRef,
+            transactionId: resp?.transaction_id ? String(resp.transaction_id) : undefined
+          }).catch(() => undefined);
+          await fetchWalletDetails();
+          toast.success(`Successfully funded wallet with ₦${parsedAmount.toLocaleString()}`);
         },
         onClose: () => {
           fetchWalletDetails();

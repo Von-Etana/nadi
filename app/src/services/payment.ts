@@ -52,14 +52,23 @@ export class FlutterwaveService {
    * Load Flutterwave inline script
    */
   async loadScript(): Promise<void> {
-    if (document.getElementById('flutterwave-script')) return;
+    if (window.FlutterwaveCheckout) return;
+
+    const existing = document.getElementById('flutterwave-script') as HTMLScriptElement | null;
+    if (existing) {
+      existing.remove();
+    }
 
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.id = 'flutterwave-script';
       script.src = 'https://checkout.flutterwave.com/v3.js';
+      script.async = true;
       script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to load payment checkout'));
+      script.onerror = () => {
+        script.remove();
+        reject(new Error('Failed to load payment checkout'));
+      };
       document.head.appendChild(script);
     });
   }
@@ -73,10 +82,16 @@ export class FlutterwaveService {
     email: string;
     name: string;
     phone?: string;
+    publicKey?: string;
     paymentOptions?: string;
     onSuccess: (response: FlutterwaveResponse) => void;
     onClose: () => void;
   }): Promise<void> {
+    const activePublicKey = (config.publicKey || this.publicKey || '').trim();
+    if (!activePublicKey) {
+      throw new Error('Payment checkout is not configured yet. Please try again shortly.');
+    }
+
     await this.loadScript();
 
     const FlutterwaveCheckout = window.FlutterwaveCheckout;
@@ -85,7 +100,7 @@ export class FlutterwaveService {
     }
 
     FlutterwaveCheckout({
-      public_key: this.publicKey,
+      public_key: activePublicKey,
       tx_ref: config.txRef,
       amount: config.amount,
       currency: 'NGN',
@@ -98,7 +113,7 @@ export class FlutterwaveService {
       customizations: {
         title: 'Kerma',
         description: 'Wallet Funding',
-        logo: '/logo.jpg',
+        logo: `${window.location.origin}/logo.jpg`,
       },
       callback: config.onSuccess,
       onclose: config.onClose,

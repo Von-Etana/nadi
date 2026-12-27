@@ -235,8 +235,11 @@ export const walletApi = {
     provider?: string;
   }) {
     // Create transaction record and initialize payment on the backend
-    const response = await httpClient.post('/wallet/fund', data);
-    return response.data;
+    return httpClient.post('/wallet/fund', data);
+  },
+
+  async verifyFunding(data: { txRef: string; transactionId?: string }) {
+    return httpClient.post('/wallet/fund/verify', data);
   },
 
   async transfer(data: {

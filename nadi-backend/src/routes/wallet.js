@@ -275,7 +275,7 @@ router.get('/transactions', auth, async (req, res) => {
 });
 
 // @route   POST /api/v1/wallet/fund
-// @desc    Fund wallet (Initialize payment)
+// @desc    Fund wallet (Initialize payment via hosted checkout + inline metadata)
 // @access  Private
 router.post('/fund', auth, [
   body('amount').isFloat({ min: 100 }).withMessage('Minimum amount is ₦100'),
@@ -287,11 +287,13 @@ router.post('/fund', auth, [
     if (!errors.isEmpty()) {
       return res.status(400).json({
         success: false,
+        message: errors.array()[0]?.msg || 'Invalid funding request',
         errors: errors.array()
       });
     }
 
-    const { amount, method } = req.body;
+    const amount = Number(req.body.amount);
+    const { method } = req.body;
     const reference = `FND-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // Create pending transaction in Supabase
@@ -321,6 +323,62 @@ router.post('/fund', auth, [
       });
     }
 
+    let paymentLink = null;
+    const frontendBase = (process.env.FRONTEND_URL || 'https://kerma.cash').replace(/\/+$/, '');
+    const redirectUrl = `${frontendBase}/dashboard?tab=wallet`;
+
+    if (FLUTTERWAVE_SECRET && !FLUTTERWAVE_SECRET.startsWith('your_')) {
+      try {
+        const customerName = `${req.user.first_name || ''} ${req.user.last_name || ''}`.trim() || req.user.email;
+        const flwRes = await axios.post(
+          `${FLUTTERWAVE_BASE_URL}/payments`,
+          {
+            tx_ref: transaction.reference,
+            amount,
+            currency: 'NGN',
+            redirect_url: redirectUrl,
+            payment_options: method === 'ussd' ? 'ussd' : 'card',
+            customer: {
+              email: req.user.email,
+              phonenumber: String(req.user.phone || '').replace(/\s+/g, ''),
+              name: customerName
+            },
+            customizations: {
+              title: 'Kerma',
+              description: method === 'ussd' ? 'Wallet USSD Funding' : 'Wallet Card Funding',
+              logo: `${frontendBase}/logo.jpg`
+            }
+          },
+          {
+            headers: {
+              Authorization: `Bearer ${FLUTTERWAVE_SECRET}`,
+              'Content-Type': 'application/json'
+            },
+            timeout: 15000
+          }
+        );
+
+        if (flwRes.data?.status === 'success' && flwRes.data?.data?.link) {
+          paymentLink = flwRes.data.data.link;
+        } else {
+          logger.warn('Checkout link generation returned non-success:', flwRes.data);
+        }
+      } catch (flwErr) {
+        logger.error('Checkout initialization error:', flwErr.response?.data || flwErr.message);
+        if (!process.env.FLUTTERWAVE_PUBLIC_KEY) {
+          await supabase
+            .from('transactions')
+            .update({ status: 'failed', updated_at: new Date().toISOString() })
+            .eq('id', transaction.id)
+            .catch(() => undefined);
+          return res.status(503).json({
+            success: false,
+            message: 'Card & USSD checkout is temporarily unavailable. Please try bank transfer or try again shortly.'
+          });
+        }
+      }
+    }
+
     res.json({
       success: true,
       message: 'Payment initialized',
@@ -332,7 +390,9 @@ router.post('/fund', auth, [
       payment: {
         provider: 'flutterwave',
         txRef: transaction.reference,
-        reference: transaction.reference
+        reference: transaction.reference,
+        paymentLink,
+        publicKey: process.env.FLUTTERWAVE_PUBLIC_KEY?.trim() || null
       }
     });
   } catch (error) {
@@ -340,6 +400,107 @@ router.post('/fund', auth, [
     res.status(500).json({
       success: false,
       message: 'Failed to initialize payment'
+    });
+  }
+});
+
+// @route   POST /api/v1/wallet/fund/verify
+// @desc    Verify a completed card/USSD wallet funding transaction and credit wallet idempotently
+// @access  Private
+router.post('/fund/verify', auth, [
+  body('txRef').trim().notEmpty().withMessage('Transaction reference is required'),
+  body('transactionId').optional({ nullable: true }).isString()
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, message: errors.array()[0]?.msg || 'Invalid verification payload' });
+    }
+
+    const { txRef, transactionId } = req.body;
+    const { data: tx, error: txLookupErr } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('reference', txRef)
+      .eq('user_id', req.user.id)
+      .maybeSingle();
+
+    if (txLookupErr) throw txLookupErr;
+    if (!tx || tx.type !== 'deposit' || tx.direction !== 'credit') {
+      return res.status(404).json({ success: false, message: 'Deposit transaction not found' });
+    }
+
+    if (tx.status === 'completed') {
+      return res.json({
+        success: true,
+        alreadyProcessed: true,
+        amount: parseFloat(tx.amount),
+        message: 'Wallet has already been credited for this payment.'
+      });
+    }
+
+    if (!FLUTTERWAVE_SECRET || FLUTTERWAVE_SECRET.startsWith('your_')) {
+      return res.status(503).json({ success: false, message: 'Payment verification is temporarily unavailable.' });
+    }
+
+    const verifyUrl = transactionId
+      ? `${FLUTTERWAVE_BASE_URL}/transactions/${encodeURIComponent(String(transactionId))}/verify`
+      : `${FLUTTERWAVE_BASE_URL}/transactions/verify_by_reference?tx_ref=${encodeURIComponent(txRef)}`;
+
+    const verified = await axios.get(verifyUrl, {
+      headers: { Authorization: `Bearer ${FLUTTERWAVE_SECRET}` },
+      timeout: 15000
+    });
+
+    const payment = verified.data?.data;
+    if (
+      verified.data?.status !== 'success' ||
+      payment?.status !== 'successful' ||
+      payment?.currency !== 'NGN' ||
+      payment?.tx_ref !== tx.reference ||
+      Number(payment?.amount) !== Number(tx.amount)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment could not be confirmed yet. If you were debited, your wallet will update automatically shortly.'
+      });
+    }
+
+    const { data: result, error: rpcErr } = await supabase.rpc('execute_wallet_deposit', {
+      p_user_id: req.user.id,
+      p_amount: parseFloat(payment.amount),
+      p_ref: tx.reference,
+      p_provider_name: 'flutterwave',
+      p_provider_ref: String(payment.id || tx.reference),
+      p_auth_code: null
+    });
+
+    if (rpcErr || !result?.success) {
+      throw rpcErr || new Error('Failed to credit wallet');
+    }
+
+    if (!result.already_processed) {
+      await createNotification({
+        user: req.user.id,
+        type: 'transaction',
+        title: 'Wallet Funded',
+        message: `Your wallet has been credited with NGN ${parseFloat(payment.amount).toLocaleString()}`,
+        relatedTo: { table: 'transactions', id: result.tx_id },
+        channels: { inApp: true, email: true, sms: false }
+      }).catch((err) => logger.warn('Fund verify notification error:', err.message));
+    }
+
+    res.json({
+      success: true,
+      alreadyProcessed: Boolean(result.already_processed),
+      amount: parseFloat(payment.amount),
+      message: `Successfully funded wallet with ₦${parseFloat(payment.amount).toLocaleString()}`
+    });
+  } catch (error) {
+    logger.error('Verify wallet funding error:', error.response?.data || error.message);
+    res.status(500).json({
+      success: false,
+      message: 'Could not verify payment status right now. Please refresh your balance shortly.'
     });
   }
 });
