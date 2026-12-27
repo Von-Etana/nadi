@@ -130,13 +130,13 @@ async function orderGiftCard({ productId, quantity = 1, unitPrice, senderName, r
 }
 
 // Reloadly Topup APIs (Airtime/Data)
-async function sendTopup({ operatorId, amount, phoneNumber, customIdentifier }) {
+async function sendTopup({ operatorId, amount, phoneNumber, customIdentifier, useLocalAmount = true }) {
   try {
     const token = await getAccessToken('topups');
     const response = await axios.post(`${TOPUPS_AUDIENCE}/topups`, {
       operatorId,
       amount,
-      useLocalAmount: true,
+      useLocalAmount: Boolean(useLocalAmount),
       recipientPhone: {
         countryCode: 'NG',
         number: phoneNumber.replace('+234', '').replace(/^0/, '') // Local phone without country code prefix

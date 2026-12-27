@@ -244,10 +244,12 @@ export const LiveChatWidget: React.FC = () => {
                       {!isUser && (
                         <p className="text-[10px] font-bold text-orange-600 mb-0.5 flex items-center gap-1">
                           <Sparkles className="h-2.5 w-2.5" />
-                          {msg.authorName || 'Kerma Assistant'}
+                          {(msg.authorName || 'Kerma Assistant').replace(/\bNadi\b/gi, 'Kerma')}
                         </p>
                       )}
-                      <p className="leading-relaxed whitespace-pre-wrap">{msg.message}</p>
+                      <p className="leading-relaxed whitespace-pre-wrap">
+                        {isUser ? msg.message : msg.message.replace(/\bNadi Digital Service\b/gi, 'Kerma').replace(/\bNadi\b/g, 'Kerma')}
+                      </p>
                       <p
                         className={`text-[9px] mt-1 text-right ${
                           isUser ? 'text-orange-200' : 'text-slate-400'

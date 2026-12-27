@@ -14,10 +14,35 @@ function ticketReference() {
   return `SUP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 }
 
+function normalizeSupportBranding(text) {
+  if (typeof text !== 'string') return text;
+  return text
+    .replace(/\bNadi Digital Service\b/gi, 'Kerma')
+    .replace(/\bNadi Support\b/gi, 'Kerma Support')
+    .replace(/\bNadi customer care\b/gi, 'Kerma customer care')
+    .replace(/\bNadi Assistant\b/gi, 'Kerma Assistant')
+    .replace(/\bNadi\b/g, 'Kerma');
+}
+
+function normalizeReplies(replies) {
+  if (!Array.isArray(replies)) return [];
+  return replies.map((item) => {
+    if (!item || typeof item !== 'object' || item.authorType === 'customer') return item;
+    return {
+      ...item,
+      authorName: item.authorName ? normalizeSupportBranding(item.authorName) : item.authorName,
+      message: item.message ? normalizeSupportBranding(item.message) : item.message
+    };
+  });
+}
+
 function publicTicket(ticket) {
   if (!ticket) return ticket;
   const { admin_notes: _adminNotes, ...safeTicket } = ticket;
-  return safeTicket;
+  return {
+    ...safeTicket,
+    replies: normalizeReplies(safeTicket.replies)
+  };
 }
 
 // @route   POST /api/v1/support/tickets
@@ -320,7 +345,7 @@ router.get('/chat/session', auth, async (req, res) => {
         ticketId: ticket.id,
         reference: ticket.reference,
         status: ticket.status,
-        messages: ticket.replies || []
+        messages: normalizeReplies(ticket.replies || [])
       }
     });
   } catch (error) {
@@ -456,7 +481,7 @@ router.post('/chat/send', auth, [
     res.json({
       success: true,
       message: 'Message sent',
-      messages: savedTicket.replies
+      messages: normalizeReplies(savedTicket.replies || [])
     });
   } catch (error) {
     logger.error('Send chat message error:', error);

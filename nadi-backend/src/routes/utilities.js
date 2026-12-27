@@ -15,6 +15,109 @@ function isDeterministicProviderRejection(err) {
   return Boolean(err?.response && status >= 400 && status < 500);
 }
 
+/**
+ * Extract data bundle plans in NGN from a Reloadly operator object.
+ * Reloadly's `fixedAmounts` / `fixedAmountsDescriptions` are in `senderCurrencyCode` (often USD,
+ * e.g. 2.01 = $2.01 USD), whereas `localFixedAmounts` / `localFixedAmountsDescriptions` are in
+ * `destinationCurrencyCode` (NGN, e.g. 3000 = ₦3,000).
+ */
+function extractDataPlans(operator) {
+  const plans = [];
+  if (!operator || typeof operator !== 'object') return plans;
+
+  const localDesc = operator.localFixedAmountsDescriptions && typeof operator.localFixedAmountsDescriptions === 'object'
+    ? Object.entries(operator.localFixedAmountsDescriptions)
+    : [];
+
+  if (localDesc.length > 0) {
+    for (const [amountKey, description] of localDesc) {
+      const ngn = parseFloat(amountKey);
+      if (!Number.isFinite(ngn) || ngn <= 0) continue;
+      plans.push({
+        code: String(amountKey),
+        name: String(description || `₦${Math.round(ngn).toLocaleString()} Data Plan`),
+        price: Math.round(ngn),
+        sendAmount: ngn,
+        useLocalAmount: true,
+        currency: operator.destinationCurrencyCode || 'NGN',
+        validity: null
+      });
+    }
+    return plans.sort((a, b) => a.price - b.price);
+  }
+
+  if (Array.isArray(operator.localFixedAmounts) && operator.localFixedAmounts.length > 0) {
+    for (const rawAmt of operator.localFixedAmounts) {
+      const ngn = parseFloat(rawAmt);
+      if (!Number.isFinite(ngn) || ngn <= 0) continue;
+      plans.push({
+        code: String(rawAmt),
+        name: `₦${Math.round(ngn).toLocaleString()} Data Plan`,
+        price: Math.round(ngn),
+        sendAmount: ngn,
+        useLocalAmount: true,
+        currency: operator.destinationCurrencyCode || 'NGN',
+        validity: null
+      });
+    }
+    return plans.sort((a, b) => a.price - b.price);
+  }
+
+  // Fallback: sender currency (typically USD) -> convert to NGN using operator.fx.rate
+  const senderCurrency = String(operator.senderCurrencyCode || 'USD').toUpperCase();
+  const destCurrency = String(operator.destinationCurrencyCode || 'NGN').toUpperCase();
+  const rawFxRate = Number(operator.fx?.rate);
+  const fxRate = senderCurrency === destCurrency
+    ? 1
+    : (Number.isFinite(rawFxRate) && rawFxRate > 1 ? rawFxRate : (Number(process.env.USD_NGN_FALLBACK_RATE) || 1600));
+
+  const senderDesc = operator.fixedAmountsDescriptions && typeof operator.fixedAmountsDescriptions === 'object'
+    ? Object.entries(operator.fixedAmountsDescriptions)
+    : [];
+
+  if (senderDesc.length > 0) {
+    for (const [amountKey, description] of senderDesc) {
+      const senderAmt = parseFloat(amountKey);
+      if (!Number.isFinite(senderAmt) || senderAmt <= 0) continue;
+      const ngnPrice = senderCurrency === destCurrency
+        ? Math.round(senderAmt)
+        : Math.ceil((senderAmt * fxRate) / 10) * 10;
+      plans.push({
+        code: String(amountKey),
+        name: String(description || `₦${ngnPrice.toLocaleString()} Data Plan`),
+        price: ngnPrice,
+        sendAmount: senderAmt,
+        useLocalAmount: senderCurrency === destCurrency,
+        currency: destCurrency,
+        validity: null
+      });
+    }
+    return plans.sort((a, b) => a.price - b.price);
+  }
+
+  if (Array.isArray(operator.fixedAmounts) && operator.fixedAmounts.length > 0) {
+    for (const rawAmt of operator.fixedAmounts) {
+      const senderAmt = parseFloat(rawAmt);
+      if (!Number.isFinite(senderAmt) || senderAmt <= 0) continue;
+      const ngnPrice = senderCurrency === destCurrency
+        ? Math.round(senderAmt)
+        : Math.ceil((senderAmt * fxRate) / 10) * 10;
+      plans.push({
+        code: String(rawAmt),
+        name: `₦${ngnPrice.toLocaleString()} Data Plan`,
+        price: ngnPrice,
+        sendAmount: senderAmt,
+        useLocalAmount: senderCurrency === destCurrency,
+        currency: destCurrency,
+        validity: null
+      });
+    }
+    return plans.sort((a, b) => a.price - b.price);
+  }
+
+  return plans;
+}
+
 // @route   GET /api/v1/utilities/categories
 // @desc    Get utility categories
 // @access  Private
@@ -68,11 +171,13 @@ router.get('/providers', auth, async (req, res) => {
           code: op.operatorId.toString(),
           logoUrl: Array.isArray(op.logoUrls) && op.logoUrls.length > 0 ? op.logoUrls[0] : null,
           denominationType: op.denominationType || 'RANGE',
-          minAmount: Number(op.localMinAmount ?? op.minAmount) || 50,
-          maxAmount: Number(op.localMaxAmount ?? op.maxAmount) || 50000,
-          suggestedAmounts: Array.isArray(op.suggestedAmounts) && op.suggestedAmounts.length > 0
-            ? op.suggestedAmounts
-            : (Array.isArray(op.fixedAmounts) ? op.fixedAmounts : []),
+          minAmount: Number(op.localMinAmount) || 50,
+          maxAmount: Number(op.localMaxAmount) || 50000,
+          suggestedAmounts: Array.isArray(op.localFixedAmounts) && op.localFixedAmounts.length > 0
+            ? op.localFixedAmounts
+            : (op.senderCurrencyCode === 'NGN' && Array.isArray(op.suggestedAmounts) && op.suggestedAmounts.length > 0
+              ? op.suggestedAmounts
+              : [100, 200, 500, 1000, 2000, 5000]),
           currency: op.destinationCurrencyCode || 'NGN',
           isData: Boolean(op.data || op.bundle || op.isData)
         }));
@@ -522,27 +627,13 @@ router.get('/data-plans', auth, async (req, res) => {
     }
 
     const operator = await reloadly.getOperatorById(network);
-    const plans = [];
-
-    if (operator.fixedAmountsDescriptions) {
-      for (const [amount, description] of Object.entries(operator.fixedAmountsDescriptions)) {
-        plans.push({
-          code: amount,
-          name: description,
-          price: parseFloat(amount),
-          validity: null
-        });
-      }
-    } else if (operator.fixedAmounts) {
-      operator.fixedAmounts.forEach(amount => {
-        plans.push({
-          code: amount.toString(),
-          name: `${amount} Data Plan`,
-          price: parseFloat(amount),
-          validity: null
-        });
-      });
-    }
+    const plans = extractDataPlans(operator).map(({ code, name, price, validity, currency }) => ({
+      code,
+      name,
+      price,
+      currency,
+      validity
+    }));
 
     res.json({
       success: true,
@@ -587,24 +678,24 @@ router.post('/data', auth, [
       });
     }
 
-    // Get operator details to verify the plan and get its price/name
+    // Get operator details to verify the plan and get its NGN price & provider send amount
     const operator = await reloadly.getOperatorById(network);
     const planKey = String(planCode);
-    const isPlanValid = (operator.fixedAmountsDescriptions && Object.hasOwn(operator.fixedAmountsDescriptions, planKey)) ||
-                        (operator.fixedAmounts && operator.fixedAmounts.map(a => a.toString()).includes(planKey));
+    const availablePlans = extractDataPlans(operator);
+    const selectedPlan = availablePlans.find((p) => String(p.code) === planKey);
 
-    if (!isPlanValid) {
+    if (!selectedPlan) {
       return res.status(400).json({
         success: false,
         message: 'Invalid plan code'
       });
     }
 
-    const amount = parseFloat(planKey);
+    const amount = Number(selectedPlan.price);
     if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid plan amount' });
     }
-    const planName = (operator.fixedAmountsDescriptions && operator.fixedAmountsDescriptions[planCode]) || `${amount} Data Plan`;
+    const planName = selectedPlan.name || `₦${amount.toLocaleString()} Data Plan`;
     const reference = `DAT-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // Execute atomic DB wallet debit and transaction insertion
@@ -635,10 +726,11 @@ router.post('/data', auth, [
     const txId = txResult.tx_id;
 
     try {
-      // Process data purchase (same topup endpoint with fixed amount representing a data plan in Reloadly)
+      // Process data purchase using the exact currency mode expected by the operator
       await reloadly.sendTopup({
-        operatorId: parseInt(network),
-        amount,
+        operatorId: parseInt(network, 10),
+        amount: selectedPlan.sendAmount,
+        useLocalAmount: selectedPlan.useLocalAmount,
         phoneNumber,
         customIdentifier: reference
       });
