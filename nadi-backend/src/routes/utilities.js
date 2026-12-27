@@ -6,6 +6,7 @@ const supabase = require('../utils/supabase');
 const { auth } = require('../middleware/auth');
 const { createNotification } = require('../services/notification');
 const reloadly = require('../services/reloadly');
+const flutterwaveBills = require('../services/flutterwaveBills');
 const logger = require('../utils/logger');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
 
@@ -82,7 +83,21 @@ router.get('/providers', auth, async (req, res) => {
       });
     }
 
-    // Utilities billers (electricity, water, cable, internet)
+    // Utilities billers (electricity, water, cable, internet) — Flutterwave Bills API primary, Reloadly fallback
+    if (flutterwaveBills.isConfigured()) {
+      try {
+        const flwProviders = await flutterwaveBills.getBillersByCategory(category, 'NG');
+        if (flwProviders.length > 0) {
+          return res.json({
+            success: true,
+            providers: flwProviders
+          });
+        }
+      } catch (flwErr) {
+        logger.warn(`Flutterwave billers fetch failed for ${category}, falling back:`, flwErr.message);
+      }
+    }
+
     const billers = await reloadly.getBillers('NG');
     let filteredBillers = [];
 
@@ -139,12 +154,30 @@ router.post('/validate-meter', auth, [
     }
 
     const { provider, meterNumber } = req.body;
-    if (!/^\d+$/.test(String(provider || '').trim())) {
+    const providerStr = String(provider || '').trim();
+
+    if (flutterwaveBills.parseFlwProviderId(providerStr)) {
+      const verified = await flutterwaveBills.validateCustomer({
+        providerId: providerStr,
+        customer: meterNumber
+      });
+      return res.json({
+        success: true,
+        customer: {
+          name: verified.name,
+          address: verified.address,
+          meterNumber,
+          customerReference: verified.customerReference
+        }
+      });
+    }
+
+    if (!/^\d+$/.test(providerStr)) {
       return res.status(400).json({ success: false, message: 'Invalid provider ID' });
     }
 
     const response = await reloadly.validateBillerAccount({
-      billerId: parseInt(provider, 10),
+      billerId: parseInt(providerStr, 10),
       accountNumber: meterNumber
     });
 
@@ -187,7 +220,10 @@ router.post('/pay', auth, [
     }
 
     const { category, provider, customerReference, amount, metadata = {}, transactionPin } = req.body;
-    if (!/^\d+$/.test(String(provider || '').trim())) {
+    const providerStr = String(provider || '').trim();
+    const isFlutterwaveBiller = Boolean(flutterwaveBills.parseFlwProviderId(providerStr));
+
+    if (!isFlutterwaveBiller && !/^\d+$/.test(providerStr)) {
       return res.status(400).json({ success: false, message: 'Invalid provider ID' });
     }
     const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
@@ -206,10 +242,15 @@ router.post('/pay', auth, [
     // Get Biller details to find name for description
     let providerName = 'Utility';
     try {
-      const billers = await reloadly.getBillers('NG');
-      const biller = billers.find(b => String(b.billerId || b.id) === String(provider));
-      if (biller) {
-        providerName = biller.name;
+      if (isFlutterwaveBiller) {
+        const flwBiller = await flutterwaveBills.findBillerByProviderId(providerStr, category);
+        if (flwBiller) providerName = flwBiller.name;
+      } else {
+        const billers = await reloadly.getBillers('NG');
+        const biller = billers.find(b => String(b.billerId || b.id) === providerStr);
+        if (biller) {
+          providerName = biller.name;
+        }
       }
     } catch (e) {
       logger.warn('Failed to fetch billers list for description mapping');
@@ -242,16 +283,25 @@ router.post('/pay', auth, [
     const txId = txResult.tx_id;
 
     try {
-      // Call Reloadly API to process payment
-      const reloadlyResponse = await reloadly.payBill({
-        billerId: parseInt(provider),
-        amount,
-        accountNumber: customerReference,
-        referenceId: reference
-      });
-
-      // Update transaction status to completed
-      const token = reloadlyResponse.token || reloadlyResponse.pinCode || null;
+      let token = null;
+      if (isFlutterwaveBiller) {
+        const flwResponse = await flutterwaveBills.payBill({
+          providerId: providerStr,
+          category,
+          customer: customerReference,
+          amount,
+          reference
+        });
+        token = flwResponse.token || null;
+      } else {
+        const reloadlyResponse = await reloadly.payBill({
+          billerId: parseInt(providerStr, 10),
+          amount,
+          accountNumber: customerReference,
+          referenceId: reference
+        });
+        token = reloadlyResponse.token || reloadlyResponse.pinCode || null;
+      }
       const { error: completionError } = await supabase
         .from('transactions')
         .update({

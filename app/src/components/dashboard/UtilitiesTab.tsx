@@ -33,6 +33,7 @@ interface ProviderItem {
   type?: string | null;
   serviceType?: string | null;
   denominationType?: string;
+  fixedAmount?: number | null;
   minAmount?: number;
   maxAmount?: number;
   fee?: number;
@@ -689,9 +690,14 @@ export const UtilitiesTab = () => {
                     <select
                       value={selectedProvider}
                       onChange={(e) => {
-                        setSelectedProvider(e.target.value);
+                        const nextId = e.target.value;
+                        setSelectedProvider(nextId);
                         setValidatedCustomer(null);
                         setValidationError(null);
+                        const chosen = visibleProviders.find((p) => p.id === nextId);
+                        if (chosen?.fixedAmount && chosen.fixedAmount > 0) {
+                          setAmount(String(chosen.fixedAmount));
+                        }
                       }}
                       className="w-full h-12 rounded-xl border border-[#e2e2e2] px-3 bg-white text-sm focus:outline-none focus:ring-1 focus:ring-[#ea580c] focus:border-[#ea580c]"
                       required
@@ -699,7 +705,8 @@ export const UtilitiesTab = () => {
                       <option value="">-- {activeConfig.providerPlaceholder} --</option>
                       {visibleProviders.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name}{p.serviceType ? ` (${p.serviceType})` : ''}
+                          {p.name}
+                          {p.fixedAmount && p.fixedAmount > 0 ? ` — ₦${Number(p.fixedAmount).toLocaleString()}` : ''}
                         </option>
                       ))}
                     </select>
