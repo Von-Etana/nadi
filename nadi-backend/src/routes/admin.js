@@ -6,6 +6,7 @@ const { auth, authorize } = require('../middleware/auth');
 const { createNotification, sendBulkNotifications } = require('../services/notification');
 const logger = require('../utils/logger');
 const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
+const { DEFAULT_CARD_SETTINGS } = require('../services/virtualCards');
 const {
   DEFAULT_LOAN_SETTINGS,
   normalizeLoanSettings,
@@ -64,7 +65,8 @@ const DEFAULT_OPERATIONAL_SETTINGS = {
     minTransferAmount: 100,
     maxTransferAmount: 5000000
   },
-  loans: { ...DEFAULT_LOAN_SETTINGS }
+  loans: { ...DEFAULT_LOAN_SETTINGS },
+  cards: { ...DEFAULT_CARD_SETTINGS }
 };
 
 async function readOperationalSettings() {
@@ -1622,7 +1624,7 @@ router.put('/settings', authorize('super_admin'), async (req, res) => {
     }
 
     const entries = Object.entries(updates)
-      .filter(([key, value]) => ['platform', 'fuel', 'giftcards', 'crypto', 'loans'].includes(key) && value && typeof value === 'object' && !Array.isArray(value))
+      .filter(([key, value]) => ['platform', 'fuel', 'giftcards', 'crypto', 'loans', 'cards'].includes(key) && value && typeof value === 'object' && !Array.isArray(value))
       .map(([key, value]) => ({
         key,
         value,

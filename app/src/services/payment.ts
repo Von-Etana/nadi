@@ -73,6 +73,7 @@ export class FlutterwaveService {
     email: string;
     name: string;
     phone?: string;
+    paymentOptions?: string;
     onSuccess: (response: FlutterwaveResponse) => void;
     onClose: () => void;
   }): Promise<void> {
@@ -88,7 +89,7 @@ export class FlutterwaveService {
       tx_ref: config.txRef,
       amount: config.amount,
       currency: 'NGN',
-      payment_options: 'card,banktransfer,ussd',
+      payment_options: config.paymentOptions || 'card,banktransfer,ussd',
       customer: {
         email: config.email,
         name: config.name,

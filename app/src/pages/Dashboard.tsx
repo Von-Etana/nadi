@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Wallet, 
+  CreditCard,
   Package, 
   Receipt, 
   Gift, 
@@ -29,6 +30,7 @@ import { toast } from 'sonner';
 // Import modular split components
 import { OverviewTab } from '@/components/dashboard/OverviewTab';
 import { WalletTab } from '@/components/dashboard/WalletTab';
+import { CardsTab } from '@/components/dashboard/CardsTab';
 import { DeliveryTab } from '@/components/dashboard/DeliveryTab';
 import { UtilitiesTab } from '@/components/dashboard/UtilitiesTab';
 import { GiftCardsTab } from '@/components/dashboard/GiftCardsTab';
@@ -40,7 +42,7 @@ import { SettingsTab } from '@/components/dashboard/SettingsTab';
 import { ProfileModal } from '@/components/dashboard/ProfileModal';
 import { LiveChatWidget } from '@/components/LiveChatWidget';
 
-type TabType = 'overview' | 'wallet' | 'delivery' | 'utilities' | 'giftcards' | 'crypto' | 'loans' | 'fuel' | 'history' | 'settings';
+type TabType = 'overview' | 'wallet' | 'cards' | 'delivery' | 'utilities' | 'giftcards' | 'crypto' | 'loans' | 'fuel' | 'history' | 'settings';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -157,6 +159,7 @@ const Dashboard = () => {
   const sidebarItems = [
     { id: 'overview', label: 'Overview', icon: Home },
     { id: 'wallet', label: 'My Wallet', icon: Wallet },
+    { id: 'cards', label: 'Virtual Cards', icon: CreditCard },
     { id: 'delivery', label: 'Delivery', icon: Package },
     { id: 'utilities', label: 'Pay Bills', icon: Receipt },
     { id: 'giftcards', label: 'Gift Cards', icon: Gift },
@@ -632,6 +635,7 @@ const Dashboard = () => {
               onVerifyBvn={() => setActiveTab('settings')}
             />
           )}
+          {activeTab === 'cards' && <CardsTab key={`cards-${realtimeTick}`} />}
           {activeTab === 'delivery' && <DeliveryTab />}
           {activeTab === 'utilities' && <UtilitiesTab />}
           {activeTab === 'giftcards' && <GiftCardsTab />}

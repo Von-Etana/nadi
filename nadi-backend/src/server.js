@@ -27,6 +27,7 @@ const utilitiesRoutes = require('./routes/utilities');
 const giftcardRoutes = require('./routes/giftcards');
 const cryptoRoutes = require('./routes/crypto');
 const loansRoutes = require('./routes/loans');
+const cardsRoutes = require('./routes/cards');
 const logisticsRoutes = require('./routes/logistics');
 const fuelRoutes = require('./routes/fuel');
 const notificationRoutes = require('./routes/notifications');
@@ -176,6 +177,7 @@ const financialLimiter = rateLimit({
 app.use('/api/v1/wallet/transfer', financialLimiter);
 app.use('/api/v1/wallet/withdraw', financialLimiter);
 app.use('/api/v1/loans', financialLimiter);
+app.use('/api/v1/cards', financialLimiter);
 
 // ==============================
 // Maintenance Mode Guardrail (15s cache)
@@ -215,6 +217,7 @@ app.use('/api/v1/utilities', maintenanceGuard, utilitiesRoutes);
 app.use('/api/v1/giftcards', maintenanceGuard, giftcardRoutes);
 app.use('/api/v1/crypto', maintenanceGuard, cryptoRoutes);
 app.use('/api/v1/loans', maintenanceGuard, loansRoutes);
+app.use('/api/v1/cards', maintenanceGuard, cardsRoutes);
 app.use('/api/v1/logistics', maintenanceGuard, logisticsRoutes);
 app.use('/api/v1/fuel', maintenanceGuard, fuelRoutes);
 app.use('/api/v1/notifications', notificationRoutes);

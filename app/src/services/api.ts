@@ -851,6 +851,39 @@ export const loansApi = {
   },
 };
 
+export const cardsApi = {
+  async getConfig() {
+    return httpClient.get('/cards/config');
+  },
+  async getCards() {
+    return httpClient.get('/cards');
+  },
+  async createCard(data: { currency: 'USD' | 'NGN'; amount: number; label?: string; transactionPin: string }) {
+    return httpClient.post('/cards', data);
+  },
+  async revealCard(id: string, transactionPin: string) {
+    return httpClient.post(`/cards/${id}/reveal`, { transactionPin });
+  },
+  async fundCard(id: string, data: { amount: number; transactionPin: string }) {
+    return httpClient.post(`/cards/${id}/fund`, data);
+  },
+  async withdrawCard(id: string, data: { amount: number; transactionPin: string }) {
+    return httpClient.post(`/cards/${id}/withdraw`, data);
+  },
+  async freezeCard(id: string) {
+    return httpClient.post(`/cards/${id}/freeze`, {});
+  },
+  async unfreezeCard(id: string) {
+    return httpClient.post(`/cards/${id}/unfreeze`, {});
+  },
+  async terminateCard(id: string, transactionPin: string) {
+    return httpClient.post(`/cards/${id}/terminate`, { transactionPin });
+  },
+  async getTransactions(id: string) {
+    return httpClient.get(`/cards/${id}/transactions`);
+  },
+};
+
 // WebSocket for real-time updates
 export class WebSocketService {
   private ws: WebSocket | null = null;

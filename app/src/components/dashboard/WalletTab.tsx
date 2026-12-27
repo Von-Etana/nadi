@@ -237,22 +237,22 @@ export const WalletTab = ({
 
       const txRef = payload.transaction.reference;
       
-      // 2. Open Flutterwave Inline Modal
+      // 2. Open Checkout Modal focused on the selected payment method (card or ussd)
       await paymentService.flutterwave.pay({
         txRef,
         amount: parseFloat(fundAmount),
         email: user?.email || '',
         name: `${user?.firstName} ${user?.lastName}`,
         phone: user?.phone,
-        onSuccess: (response: any) => {
-          console.log('Flutterwave payment success:', response);
+        paymentOptions: activeMethod === 'ussd' ? 'ussd' : 'card',
+        onSuccess: () => {
           setFundAmount('');
           // Re-fetch balance
           fetchWalletDetails();
           toast.success(`Successfully funded wallet with ₦${parseFloat(fundAmount).toLocaleString()}`);
         },
         onClose: () => {
-          console.log('Checkout closed');
+          fetchWalletDetails();
         }
       });
 
@@ -543,13 +543,30 @@ export const WalletTab = ({
 
           {activeMethod === 'ussd' && (
             <div className="space-y-4">
-              <div className="bg-[#f5f5f5] rounded-2xl p-6 text-center space-y-3">
-                <Smartphone className="w-12 h-12 text-[#ea580c] mx-auto" />
-                <p className="text-[#1a1a1a] font-bold">Dial USSD Code</p>
-                <p className="text-2xl font-black text-[#ea580c] tracking-wider">
-                  {virtualAccount?.accountNumber ? `*565*6*${virtualAccount.accountNumber}#` : 'Use USSD Checkout Below'}
-                </p>
-                <p className="text-xs text-[#666] max-w-xs mx-auto">Dial this code from your registered phone number, input your bank pin to complete the funding.</p>
+              <div className="bg-[#f5f5f5] rounded-2xl p-5 text-center space-y-3">
+                <Smartphone className="w-10 h-10 text-[#ea580c] mx-auto" />
+                <div>
+                  <p className="text-[#1a1a1a] font-bold text-sm">Instant Bank USSD Funding</p>
+                  <p className="text-xs text-[#666] max-w-xs mx-auto mt-1">
+                    Enter an amount above, click the button below, select your Nigerian bank (GTBank, Access, Zenith, FirstBank, UBA, Fidelity, Stanbic, Sterling), and dial the generated USSD code.
+                  </p>
+                </div>
+                <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                  {[1000, 5000, 10000, 25000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setFundAmount(String(amt))}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                        fundAmount === String(amt)
+                          ? 'bg-[#ea580c] text-white'
+                          : 'bg-white border border-[#e2e2e2] text-[#555] hover:border-[#ea580c]'
+                      }`}
+                    >
+                      ₦{amt.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <Button 
@@ -557,7 +574,7 @@ export const WalletTab = ({
                 disabled={fundingInProgress}
                 className="w-full h-14 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98]"
               >
-                {fundingInProgress ? 'Initializing USSD payment...' : 'Pay with USSD Dialog Flow'}
+                {fundingInProgress ? 'Generating USSD Code...' : 'Generate USSD Payment Code'}
               </Button>
             </div>
           )}
