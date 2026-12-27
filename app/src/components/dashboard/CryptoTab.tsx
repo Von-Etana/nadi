@@ -295,14 +295,14 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       </div>
 
       {/* Balance Card */}
-      <div className="bg-[#1a1a1a] rounded-3xl p-8 text-white relative overflow-hidden shadow-md">
-        <div className="absolute top-0 right-0 w-60 h-60 bg-[#ea580c]/10 rounded-full -translate-y-1/2 translate-x-1/2" />
-        <div className="relative z-10">
-          <p className="text-white/60 text-sm mb-2">Total Crypto Value (Estimated)</p>
-          <h2 className="text-4xl font-extrabold tracking-tight">
+      <div className="bg-[#1a1a1a] rounded-2xl sm:rounded-3xl p-5 sm:p-8 text-white relative overflow-hidden shadow-md">
+        <div className="absolute top-0 right-0 w-48 sm:w-60 h-48 sm:h-60 bg-[#ea580c]/10 rounded-full -translate-y-1/2 translate-x-1/2 pointer-events-none" />
+        <div className="relative z-10 min-w-0">
+          <p className="text-white/60 text-xs sm:text-sm mb-1.5 sm:mb-2">Total Crypto Value (Estimated)</p>
+          <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight break-all leading-tight">
             ₦{(hasPrices ? totalCryptoNaira : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </h2>
-          <div className="mt-4 flex gap-4 text-xs text-white/70">
+          <div className="mt-3 sm:mt-4 flex flex-wrap gap-2 sm:gap-3 text-[11px] sm:text-xs text-white/70">
             {cryptos.map(coin => (
               <span key={coin.id} className="bg-white/10 px-2.5 py-1 rounded-lg">
                 {coin.balance.toFixed(4)} {coin.symbol}
@@ -310,51 +310,51 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
             ))}
           </div>
 
-          <div className="flex gap-3 mt-6">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3 mt-5 sm:mt-6">
             <button 
               onClick={() => { setActiveAction('buy'); }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              className={`flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 activeAction === 'buy' ? 'bg-[#ea580c] text-white shadow-sm' : 'bg-white/10 text-white hover:bg-white/20'
               }`}
             >
-              <ArrowDownLeft className="w-4 h-4" />
+              <ArrowDownLeft className="w-4 h-4 shrink-0" />
               Buy
             </button>
             <button 
               onClick={() => { setActiveAction('sell'); }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              className={`flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 activeAction === 'sell' ? 'bg-[#ea580c] text-white shadow-sm' : 'bg-white/10 text-white hover:bg-white/20'
               }`}
             >
-              <ArrowUpRight className="w-4 h-4" />
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
               Sell
             </button>
             <button 
               onClick={() => { setActiveAction('swap'); }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              className={`flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 activeAction === 'swap' ? 'bg-[#ea580c] text-white shadow-sm' : 'bg-white/10 text-white hover:bg-white/20'
               }`}
             >
-              <ArrowRightLeft className="w-4 h-4" />
+              <ArrowRightLeft className="w-4 h-4 shrink-0" />
               Swap
             </button>
             <button
               onClick={() => { setActiveAction('withdraw'); }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              className={`flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 activeAction === 'withdraw' ? 'bg-[#ea580c] text-white shadow-sm' : 'bg-white/10 text-white hover:bg-white/20'
               }`}
             >
-              <ArrowUpRight className="w-4 h-4" />
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
               Withdraw
             </button>
           </div>
         </div>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
         {/* Left: Your Assets */}
-        <div className="space-y-6">
-          <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm">
+        <div className="space-y-5 sm:space-y-6 min-w-0">
+          <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-[#e2e2e2]/60 shadow-sm">
             <h3 className="text-lg font-bold text-[#1a1a1a] mb-4">Your Assets</h3>
             <div className="space-y-3">
               {cryptos.map((crypto) => (
