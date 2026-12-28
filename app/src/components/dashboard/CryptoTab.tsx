@@ -112,6 +112,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [saveAddressLabel, setSaveAddressLabel] = useState('');
   const [showSaveAddressBox, setShowSaveAddressBox] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
+  const [syncingDeposits, setSyncingDeposits] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
   const withdrawNetworks = useMemo(() => getNetworksForCoin(selectedCoin), [selectedCoin]);
@@ -227,6 +228,29 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       }
     } catch {
       toast.error('Could not remove address');
+    }
+  };
+
+  const handleSyncDeposits = async () => {
+    try {
+      setSyncingDeposits(true);
+      const res = await cryptoApi.syncDeposits();
+      if (res.data?.success) {
+        if (res.data.creditedCount > 0) {
+          toast.success(res.data.message || `Credited ${res.data.creditedCount} deposit(s)!`);
+          await fetchCryptoData();
+        } else if (Array.isArray(res.data.warnings) && res.data.warnings.length > 0) {
+          toast.error(`Pending deposit found but could not be credited yet: ${res.data.warnings[0]?.message || 'Check database migration'}`);
+        } else {
+          toast.info(res.data.message || 'No new confirmed crypto deposits found yet.');
+        }
+      } else {
+        toast.error(res.error || 'Could not sync crypto deposits');
+      }
+    } catch {
+      toast.error('Could not sync crypto deposits');
+    } finally {
+      setSyncingDeposits(false);
     }
   };
 
@@ -381,14 +405,26 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
             </p>
           )}
         </div>
-        <button 
-          onClick={fetchCryptoData}
-          disabled={pricesLoading}
-          className="p-2 rounded-xl hover:bg-[#e2e2e2]/60 text-[#666] transition-colors"
-          title="Refresh Prices"
-        >
-          <RefreshCw className={`w-5 h-5 ${pricesLoading ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSyncDeposits()}
+            disabled={syncingDeposits}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#ea580c] text-xs font-bold transition-colors disabled:opacity-60"
+            title="Check for incoming crypto deposits"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingDeposits ? 'animate-spin' : ''}`} />
+            {syncingDeposits ? 'Syncing...' : 'Sync Deposits'}
+          </button>
+          <button 
+            onClick={fetchCryptoData}
+            disabled={pricesLoading}
+            className="p-2 rounded-xl hover:bg-[#e2e2e2]/60 text-[#666] transition-colors"
+            title="Refresh Prices"
+          >
+            <RefreshCw className={`w-5 h-5 ${pricesLoading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* Balance Card */}

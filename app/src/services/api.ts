@@ -469,6 +469,10 @@ export const cryptoApi = {
     return httpClient.get('/crypto/transactions');
   },
 
+  async syncDeposits() {
+    return httpClient.post('/crypto/sync-deposits', {});
+  },
+
   async withdraw(data: {
     crypto: string;
     amount: number;

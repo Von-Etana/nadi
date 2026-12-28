@@ -449,6 +449,19 @@ class QuidaxService {
   }
 
   /**
+   * Fetch recent deposits for a Quidax sub-user (used to reconcile missed webhooks)
+   */
+  async getDeposits(quidaxUserId, { currency } = {}) {
+    this.ensureConfigured();
+    const params = {
+      ...(currency ? { currency: String(currency).toLowerCase() } : {})
+    };
+    const res = await this.client.get(`/users/${quidaxUserId}/deposits`, { params });
+    const data = this.normalizeApiData(res);
+    return Array.isArray(data) ? data : [];
+  }
+
+  /**
    * Fetch status of a specific withdrawal for reconciliation
    */
   async getWithdrawal(quidaxUserId, withdrawalId) {
