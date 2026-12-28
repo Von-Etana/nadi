@@ -411,6 +411,18 @@ export const cryptoApi = {
     return httpClient.get('/crypto/networks');
   },
 
+  async getAddressBook() {
+    return httpClient.get('/crypto/address-book');
+  },
+
+  async saveAddressBookEntry(data: { label: string; crypto: string; network: string; address: string }) {
+    return httpClient.post('/crypto/address-book', data);
+  },
+
+  async deleteAddressBookEntry(id: string) {
+    return httpClient.delete(`/crypto/address-book/${encodeURIComponent(id)}`);
+  },
+
   async getWalletAddress(
     crypto: string,
     options?: boolean | { network?: string; refresh?: boolean }

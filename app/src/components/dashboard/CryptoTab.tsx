@@ -6,8 +6,11 @@ import {
   AlertCircle, 
   AlertTriangle,
   ArrowRightLeft,
+  Bookmark,
   Check,
-  ShieldCheck
+  ExternalLink,
+  ShieldCheck,
+  Trash2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,9 +22,11 @@ import { CryptoDepositPanel } from '@/components/dashboard/CryptoDepositPanel';
 import {
   findNetworkOption,
   getDefaultNetwork,
+  getExplorerLink,
   getNetworksForCoin,
   validateCryptoAddressClient
 } from '@/utils/cryptoNetworks';
+import { toast } from 'sonner';
 
 const getCryptoSvgIcon = (symbol: string, className = "w-8 h-8") => {
   switch (symbol.toLowerCase()) {
@@ -68,6 +73,17 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [withdrawNetwork, setWithdrawNetwork] = useState(() => getDefaultNetwork('btc').id);
   const [withdrawAddress, setWithdrawAddress] = useState('');
   const [withdrawNetworkConfirmed, setWithdrawNetworkConfirmed] = useState(false);
+  const [savedAddresses, setSavedAddresses] = useState<Array<{
+    id: string;
+    label: string;
+    crypto: string;
+    network: string;
+    networkLabel?: string;
+    address: string;
+  }>>([]);
+  const [saveAddressLabel, setSaveAddressLabel] = useState('');
+  const [showSaveAddressBox, setShowSaveAddressBox] = useState(false);
+  const [savingAddress, setSavingAddress] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
   const withdrawNetworks = useMemo(() => getNetworksForCoin(selectedCoin), [selectedCoin]);
@@ -78,6 +94,10 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const withdrawAddressCheck = useMemo(
     () => validateCryptoAddressClient(selectedCoin, withdrawNetwork, withdrawAddress),
     [selectedCoin, withdrawNetwork, withdrawAddress]
+  );
+  const matchingSavedAddresses = useMemo(
+    () => savedAddresses.filter((a) => a.crypto.toLowerCase() === selectedCoin.toLowerCase()),
+    [savedAddresses, selectedCoin]
   );
 
   const cryptos = [
@@ -125,8 +145,59 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
     }
   };
 
+  const loadAddressBook = async () => {
+    try {
+      const res = await cryptoApi.getAddressBook();
+      if (res.data?.success && Array.isArray(res.data.addresses)) {
+        setSavedAddresses(res.data.addresses);
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  const handleSaveAddress = async () => {
+    if (!saveAddressLabel.trim() || !withdrawAddressCheck.valid) return;
+    try {
+      setSavingAddress(true);
+      const res = await cryptoApi.saveAddressBookEntry({
+        label: saveAddressLabel.trim(),
+        crypto: selectedCoin,
+        network: withdrawNetwork,
+        address: withdrawAddress.trim()
+      });
+      if (res.data?.success) {
+        setSavedAddresses(res.data.addresses || []);
+        setSaveAddressLabel('');
+        setShowSaveAddressBox(false);
+        toast.success('Address saved to your trusted address book!');
+      } else {
+        toast.error(res.error || res.data?.message || 'Could not save address');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not save address');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleDeleteSavedAddress = async (id: string) => {
+    try {
+      const res = await cryptoApi.deleteAddressBookEntry(id);
+      if (res.data?.success) {
+        setSavedAddresses(res.data.addresses || []);
+        toast.success('Saved address removed');
+      } else {
+        toast.error(res.error || 'Could not remove address');
+      }
+    } catch {
+      toast.error('Could not remove address');
+    }
+  };
+
   useEffect(() => {
     void fetchCryptoData();
+    void loadAddressBook();
     const timer = setInterval(() => { void fetchCryptoData(); }, 30000);
     return () => clearInterval(timer);
   }, []);
@@ -453,6 +524,63 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
 
             {activeAction === 'withdraw' && (
               <div className="space-y-3.5">
+                {/* Saved Withdrawal Address Book */}
+                {matchingSavedAddresses.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-[#555] inline-flex items-center gap-1">
+                        <Bookmark className="w-3.5 h-3.5 text-[#ea580c]" />
+                        Saved {selectedCoin.toUpperCase()} Addresses
+                      </span>
+                      <span className="text-[10px] text-[#999]">Tap to auto-fill &amp; lock network</span>
+                    </div>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                      {matchingSavedAddresses.map((entry) => {
+                        const isSelected =
+                          withdrawAddress.trim().toLowerCase() === entry.address.toLowerCase() &&
+                          withdrawNetwork === entry.network;
+                        return (
+                          <div
+                            key={entry.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-all ${
+                              isSelected
+                                ? 'border-[#ea580c] bg-orange-50'
+                                : 'border-[#e2e2e2] bg-[#fafafa] hover:border-[#ea580c]/50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWithdrawNetwork(entry.network);
+                                setWithdrawAddress(entry.address);
+                              }}
+                              className="flex-1 text-left min-w-0"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-[#1a1a1a] truncate">{entry.label}</span>
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-orange-100 text-[#ea580c] uppercase shrink-0">
+                                  {entry.network}
+                                </span>
+                              </div>
+                              <p className="text-[10px] font-mono text-[#777] truncate">
+                                {entry.address.slice(0, 10)}...{entry.address.slice(-6)}
+                              </p>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSavedAddress(entry.id)}
+                              title="Remove saved address"
+                              className="p-1.5 rounded-lg text-[#999] hover:text-red-600 hover:bg-red-50 shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Network Picker for Withdrawals */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#1a1a1a]">Select Withdrawal Network</label>
@@ -473,10 +601,10 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-xs font-extrabold text-[#1a1a1a]">{net.shortLabel}</span>
                             <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${active ? 'bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-600'}`}>
-                              {net.badge}
+                              Fee ~{net.estimatedWithdrawFee} {selectedCoin.toUpperCase()}
                             </span>
                           </div>
-                          <p className="text-[10px] text-[#666] truncate mt-0.5">{net.label}</p>
+                          <p className="text-[10px] text-[#666] truncate mt-0.5">{net.label} · {net.estimatedArrival}</p>
                         </button>
                       );
                     })}
@@ -514,11 +642,50 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
 
                   {/* Live Validation Feedback */}
                   {withdrawAddressCheck.status === 'valid' && (
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        {withdrawAddressCheck.message}
-                      </p>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          {withdrawAddressCheck.message}
+                        </p>
+                        {!matchingSavedAddresses.some(
+                          (a) =>
+                            a.network === withdrawNetwork &&
+                            a.address.toLowerCase() === withdrawAddress.trim().toLowerCase()
+                        ) && (
+                          <button
+                            type="button"
+                            onClick={() => setShowSaveAddressBox((prev) => !prev)}
+                            className="text-[11px] font-bold text-[#ea580c] hover:underline inline-flex items-center gap-1"
+                          >
+                            <Bookmark className="w-3 h-3" />
+                            {showSaveAddressBox ? 'Cancel save' : 'Save to Address Book'}
+                          </button>
+                        )}
+                      </div>
+
+                      {showSaveAddressBox && (
+                        <div className="flex gap-2 items-center rounded-xl bg-slate-50 border border-slate-200 p-2">
+                          <Input
+                            type="text"
+                            placeholder="Label (e.g., My Binance TRC20)"
+                            value={saveAddressLabel}
+                            onChange={(e) => setSaveAddressLabel(e.target.value)}
+                            className="h-9 text-xs bg-white"
+                            maxLength={60}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={savingAddress || saveAddressLabel.trim().length < 2}
+                            onClick={() => void handleSaveAddress()}
+                            className="h-9 px-3 bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs shrink-0"
+                          >
+                            {savingAddress ? 'Saving...' : 'Save'}
+                          </Button>
+                        </div>
+                      )}
+
                       {withdrawAddressCheck.isEvmSharedFormat && activeWithdrawNet && (
                         <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 flex items-start gap-2">
                           <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
@@ -622,42 +789,86 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
               )}
             </div>
 
-            {/* Live Rate & Estimated Value display */}
-            {hasPrices && (
+            {/* Live Rate, Network Fee & Net-Amount Preview */}
+            {(hasPrices || activeAction === 'withdraw') && (
               <div className="bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl p-3 space-y-1.5 text-xs">
-                <div className="flex justify-between text-[#666]">
-                  <span>Applied Rate</span>
-                  <span className="font-semibold text-[#1a1a1a]">
-                    {activeAction === 'buy'
-                      ? `1 ${selectedCoin.toUpperCase()} = ₦${Math.round(buyPrices[selectedCoin]).toLocaleString()}`
-                      : activeAction === 'sell'
-                      ? `1 ${selectedCoin.toUpperCase()} = ₦${Math.round(sellPrices[selectedCoin]).toLocaleString()}`
-                      : activeAction === 'swap'
-                      ? `1 ${selectedCoin.toUpperCase()} = ${(prices[selectedCoin] / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`
-                      : `Network: ${selectedCoin.toUpperCase()}`}
-                  </span>
-                </div>
-                {tradeAmount && !isNaN(parseFloat(tradeAmount)) && parseFloat(tradeAmount) > 0 && (
-                  <div className="flex justify-between pt-1 border-t border-[#e2e2e2]">
-                    <span className="text-[#666]">Estimated Output</span>
-                    <span className="font-bold text-[#ea580c]">
-                      {activeAction === 'buy' 
-                        ? `${(parseFloat(tradeAmount) / buyPrices[selectedCoin]).toFixed(6)} ${selectedCoin.toUpperCase()}`
-                        : activeAction === 'sell'
-                          ? `₦${(parseFloat(tradeAmount) * sellPrices[selectedCoin]).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
-                          : activeAction === 'swap'
-                            ? `${((parseFloat(tradeAmount) * prices[selectedCoin]) / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`
-                            : `${parseFloat(tradeAmount).toFixed(6)} ${selectedCoin.toUpperCase()}`
-                      }
-                    </span>
-                  </div>
-                )}
+                {activeAction === 'withdraw' && activeWithdrawNet ? (
+                  <>
+                    <div className="flex justify-between text-[#666]">
+                      <span>Selected Network</span>
+                      <span className="font-semibold text-[#1a1a1a]">{activeWithdrawNet.label}</span>
+                    </div>
+                    <div className="flex justify-between text-[#666]">
+                      <span>Est. Network Fee</span>
+                      <span className="font-semibold text-[#1a1a1a]">
+                        ~{activeWithdrawNet.estimatedWithdrawFee} {selectedCoin.toUpperCase()}
+                        {hasPrices && prices[selectedCoin]
+                          ? ` (≈ ₦${Math.round(activeWithdrawNet.estimatedWithdrawFee * prices[selectedCoin]).toLocaleString()})`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#666]">
+                      <span>Est. Arrival Time</span>
+                      <span className="font-semibold text-[#1a1a1a]">{activeWithdrawNet.estimatedArrival}</span>
+                    </div>
+                    {tradeAmount && !isNaN(parseFloat(tradeAmount)) && parseFloat(tradeAmount) > 0 && (() => {
+                      const qty = parseFloat(tradeAmount);
+                      const netReceive = Math.max(0, qty - activeWithdrawNet.estimatedWithdrawFee);
+                      const belowFee = qty <= activeWithdrawNet.estimatedWithdrawFee;
+                      return (
+                        <div className="pt-1.5 border-t border-[#e2e2e2] space-y-1">
+                          <div className="flex justify-between">
+                            <span className="text-[#666]">Est. Recipient Receives</span>
+                            <span className={`font-bold ${belowFee ? 'text-red-600' : 'text-emerald-700'}`}>
+                              {netReceive.toFixed(6)} {selectedCoin.toUpperCase()}
+                            </span>
+                          </div>
+                          {belowFee && (
+                            <p className="text-[11px] text-red-600 font-medium">
+                              Amount must exceed the estimated {activeWithdrawNet.shortLabel} network fee ({activeWithdrawNet.estimatedWithdrawFee} {selectedCoin.toUpperCase()}).
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </>
+                ) : hasPrices ? (
+                  <>
+                    <div className="flex justify-between text-[#666]">
+                      <span>Applied Rate</span>
+                      <span className="font-semibold text-[#1a1a1a]">
+                        {activeAction === 'buy'
+                          ? `1 ${selectedCoin.toUpperCase()} = ₦${Math.round(buyPrices[selectedCoin]).toLocaleString()}`
+                          : activeAction === 'sell'
+                          ? `1 ${selectedCoin.toUpperCase()} = ₦${Math.round(sellPrices[selectedCoin]).toLocaleString()}`
+                          : `1 ${selectedCoin.toUpperCase()} = ${(prices[selectedCoin] / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`}
+                      </span>
+                    </div>
+                    {tradeAmount && !isNaN(parseFloat(tradeAmount)) && parseFloat(tradeAmount) > 0 && (
+                      <div className="flex justify-between pt-1 border-t border-[#e2e2e2]">
+                        <span className="text-[#666]">Estimated Output</span>
+                        <span className="font-bold text-[#ea580c]">
+                          {activeAction === 'buy' 
+                            ? `${(parseFloat(tradeAmount) / buyPrices[selectedCoin]).toFixed(6)} ${selectedCoin.toUpperCase()}`
+                            : activeAction === 'sell'
+                              ? `₦${(parseFloat(tradeAmount) * sellPrices[selectedCoin]).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                              : `${((parseFloat(tradeAmount) * prices[selectedCoin]) / prices[swapToCoin]).toFixed(6)} ${swapToCoin.toUpperCase()}`
+                          }
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : null}
               </div>
             )}
 
             <Button
               type="submit"
-              disabled={actionLoading || (activeAction !== 'withdraw' && (!hasPrices || pricesLoading))}
+              disabled={
+                actionLoading ||
+                (activeAction !== 'withdraw' && (!hasPrices || pricesLoading)) ||
+                (activeAction === 'withdraw' && (!withdrawAddressCheck.valid || !withdrawNetworkConfirmed))
+              }
               className="w-full h-12 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98] capitalize"
             >
               {actionLoading ? 'Executing Trade...' : `Confirm ${activeAction} Order`}
@@ -667,37 +878,76 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       </div>
 
       {/* Recent Crypto Transactions */}
-      <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-[#1a1a1a]">Recent Crypto Activity</h3>
-            <p className="text-xs text-[#999]">Your latest crypto buys, sales, swaps, deposits, and withdrawals</p>
+            <p className="text-xs text-[#999]">Your latest crypto buys, sales, swaps, deposits, and on-chain transfers</p>
           </div>
         </div>
         {cryptoHistory.length === 0 ? (
           <p className="text-xs text-[#999] text-center py-6">No crypto transactions yet.</p>
         ) : (
           <div className="divide-y divide-[#f0f0f0]">
-            {cryptoHistory.map((tx) => (
-              <div key={tx.id} className="py-3 flex items-center justify-between gap-4 text-xs">
-                <div>
-                  <p className="font-bold text-[#1a1a1a] capitalize">{(tx.type || 'crypto').replaceAll('_', ' ')}</p>
-                  <p className="text-[11px] text-[#888] font-mono">{tx.reference || tx.id}</p>
+            {cryptoHistory.map((tx) => {
+              const txNetwork = tx.metadata?.network || tx.provider?.network || tx.details?.network || null;
+              const txSymbol = tx.metadata?.symbol || (tx.currency && tx.currency !== 'NGN' ? tx.currency : null);
+              const txHash = tx.metadata?.txid || tx.provider?.txid || tx.details?.hash || null;
+              const txAddr = tx.metadata?.address || tx.details?.address || null;
+              const explorer = getExplorerLink({
+                symbol: txSymbol,
+                networkId: txNetwork,
+                txHash,
+                address: txAddr
+              });
+              const statusLabel =
+                tx.status === 'completed'
+                  ? 'Confirmed'
+                  : tx.status === 'pending' || tx.status === 'processing'
+                    ? 'Confirming on-chain'
+                    : tx.status;
+
+              return (
+                <div key={tx.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="font-bold text-[#1a1a1a] capitalize">{(tx.type || 'crypto').replaceAll('_', ' ')}</p>
+                      {txNetwork && (
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-orange-50 text-[#ea580c] border border-orange-200">
+                          {String(txNetwork)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#888] font-mono truncate">{tx.reference || tx.id}</p>
+                    {explorer && (
+                      <a
+                        href={explorer.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#ea580c] hover:underline pt-0.5"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        {explorer.label}
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                    <p className="font-bold text-[#1a1a1a]">
+                      {tx.currency === 'NGN'
+                        ? `₦${Number(tx.amount || 0).toLocaleString()}`
+                        : `${Number(tx.amount || 0)} ${(tx.currency || '').toUpperCase()}`}
+                    </p>
+                    <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      tx.status === 'completed' ? 'bg-emerald-50 text-emerald-700' :
+                      tx.status === 'failed' ? 'bg-red-50 text-red-700' :
+                      'bg-amber-50 text-amber-700'
+                    }`}>
+                      {statusLabel}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="font-bold text-[#1a1a1a]">
-                    {tx.currency === 'NGN' ? `₦${Number(tx.amount || 0).toLocaleString()}` : `${Number(tx.amount || 0)} ${(tx.currency || '').toUpperCase()}`}
-                  </p>
-                  <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                    tx.status === 'completed' ? 'bg-emerald-50 text-emerald-700' :
-                    tx.status === 'failed' ? 'bg-red-50 text-red-700' :
-                    'bg-amber-50 text-amber-700'
-                  }`}>
-                    {tx.status}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

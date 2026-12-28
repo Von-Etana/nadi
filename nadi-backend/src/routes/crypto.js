@@ -27,6 +27,144 @@ router.get('/networks', auth, (req, res) => {
   });
 });
 
+// @route   GET /api/v1/crypto/address-book
+// @desc    Get user's saved trusted crypto withdrawal addresses
+// @access  Private
+router.get('/address-book', auth, async (req, res) => {
+  try {
+    const { data: userRow, error } = await supabase
+      .from('users')
+      .select('preferences')
+      .eq('id', req.user.id)
+      .maybeSingle();
+
+    if (error) throw error;
+    const list = Array.isArray(userRow?.preferences?.savedCryptoAddresses)
+      ? userRow.preferences.savedCryptoAddresses
+      : [];
+
+    res.json({ success: true, addresses: list });
+  } catch (error) {
+    logger.error('Get crypto address book error:', error);
+    res.status(500).json({ success: false, message: 'Failed to load saved addresses' });
+  }
+});
+
+// @route   POST /api/v1/crypto/address-book
+// @desc    Save a validated crypto withdrawal address to the user's address book
+// @access  Private
+router.post('/address-book', auth, [
+  body('label').trim().isLength({ min: 2, max: 60 }).withMessage('Label must be 2–60 characters'),
+  body('crypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported cryptocurrency'),
+  body('network').trim().notEmpty().withMessage('Network is required'),
+  body('address').trim().notEmpty().withMessage('Wallet address is required')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, message: errors.array()[0]?.msg || 'Invalid address entry', errors: errors.array() });
+    }
+
+    const symbol = String(req.body.crypto).toLowerCase();
+    const label = String(req.body.label).trim();
+    const trimmedAddress = String(req.body.address).trim();
+    const networkMeta = resolveNetwork(symbol, req.body.network);
+
+    if (!networkMeta) {
+      return res.status(400).json({ success: false, message: `Unsupported network for ${symbol.toUpperCase()}` });
+    }
+
+    const check = validateCryptoAddress(symbol, networkMeta.id, trimmedAddress);
+    if (!check.valid) {
+      return res.status(400).json({ success: false, message: check.message });
+    }
+
+    const { data: userRow, error: fetchErr } = await supabase
+      .from('users')
+      .select('preferences')
+      .eq('id', req.user.id)
+      .single();
+
+    if (fetchErr) throw fetchErr;
+    const prefs = userRow?.preferences && typeof userRow.preferences === 'object' ? { ...userRow.preferences } : {};
+    const existing = Array.isArray(prefs.savedCryptoAddresses) ? [...prefs.savedCryptoAddresses] : [];
+
+    if (existing.length >= 25) {
+      return res.status(400).json({ success: false, message: 'Maximum of 25 saved addresses reached. Delete an older one first.' });
+    }
+
+    const duplicate = existing.find(
+      (item) =>
+        item.crypto === symbol &&
+        item.network === networkMeta.id &&
+        String(item.address).toLowerCase() === trimmedAddress.toLowerCase()
+    );
+    if (duplicate) {
+      return res.status(409).json({ success: false, message: `This address is already saved as "${duplicate.label}".` });
+    }
+
+    const entry = {
+      id: `addr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      label,
+      crypto: symbol,
+      network: networkMeta.id,
+      networkLabel: networkMeta.label,
+      address: trimmedAddress,
+      createdAt: new Date().toISOString()
+    };
+
+    prefs.savedCryptoAddresses = [entry, ...existing];
+    const { error: saveErr } = await supabase
+      .from('users')
+      .update({ preferences: prefs, updated_at: new Date().toISOString() })
+      .eq('id', req.user.id);
+
+    if (saveErr) throw saveErr;
+
+    res.status(201).json({
+      success: true,
+      message: 'Address saved to your address book',
+      entry,
+      addresses: prefs.savedCryptoAddresses
+    });
+  } catch (error) {
+    logger.error('Save crypto address book error:', error);
+    res.status(500).json({ success: false, message: 'Failed to save address' });
+  }
+});
+
+// @route   DELETE /api/v1/crypto/address-book/:id
+// @desc    Delete a saved withdrawal address
+// @access  Private
+router.delete('/address-book/:id', auth, async (req, res) => {
+  try {
+    const targetId = String(req.params.id || '').trim();
+    const { data: userRow, error: fetchErr } = await supabase
+      .from('users')
+      .select('preferences')
+      .eq('id', req.user.id)
+      .single();
+
+    if (fetchErr) throw fetchErr;
+    const prefs = userRow?.preferences && typeof userRow.preferences === 'object' ? { ...userRow.preferences } : {};
+    const existing = Array.isArray(prefs.savedCryptoAddresses) ? prefs.savedCryptoAddresses : [];
+    const next = existing.filter((item) => item.id !== targetId);
+
+    prefs.savedCryptoAddresses = next;
+    const { error: saveErr } = await supabase
+      .from('users')
+      .update({ preferences: prefs, updated_at: new Date().toISOString() })
+      .eq('id', req.user.id);
+
+    if (saveErr) throw saveErr;
+
+    res.json({ success: true, message: 'Saved address removed', addresses: next });
+  } catch (error) {
+    logger.error('Delete crypto address book error:', error);
+    res.status(500).json({ success: false, message: 'Failed to remove saved address' });
+  }
+});
+
 const MAX_CRYPTO_TRADE_NGN = Number(process.env.MAX_CRYPTO_TRADE_NGN) || 5000000;
 
 async function getTradeRates() {
@@ -622,14 +760,22 @@ router.post('/withdraw', auth, [
       );
 
       if (quidaxResponse.status === 'success') {
-        // Update transaction reference & network metadata
+        // Update transaction reference, network & on-chain txid if returned
         await supabase
           .from('transactions')
           .update({
             provider: {
               name: 'quidax',
               reference: String(quidaxResponse.data.id),
-              network: networkMeta.id
+              network: networkMeta.id,
+              txid: quidaxResponse.data?.txid || quidaxResponse.data?.hash || null
+            },
+            metadata: {
+              network: networkMeta.id,
+              networkLabel: networkMeta.label,
+              address: trimmedAddress,
+              symbol,
+              txid: quidaxResponse.data?.txid || quidaxResponse.data?.hash || null
             }
           })
           .eq('id', txId);

@@ -7,9 +7,14 @@ export interface CryptoNetworkOption {
   shortLabel: string;
   badge: string;
   minDeposit: string;
+  minWithdraw: number;
+  estimatedWithdrawFee: number;
   estimatedArrival: string;
   feeTier: string;
   addressPrefixHint: string;
+  explorerName: string;
+  explorerTxBase: string;
+  explorerAddressBase: string;
   isEvm: boolean;
   isDefault: boolean;
 }
@@ -23,9 +28,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'BTC',
       badge: 'Native',
       minDeposit: '0.0001 BTC',
+      minWithdraw: 0.0002,
+      estimatedWithdrawFee: 0.00015,
       estimatedArrival: '~10–30 mins',
       feeTier: 'Standard',
       addressPrefixHint: 'Starts with bc1, 1, or 3',
+      explorerName: 'Mempool.space',
+      explorerTxBase: 'https://mempool.space/tx/',
+      explorerAddressBase: 'https://mempool.space/address/',
       isEvm: false,
       isDefault: true
     }
@@ -38,9 +48,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'ERC20',
       badge: 'Default',
       minDeposit: '0.005 ETH',
+      minWithdraw: 0.005,
+      estimatedWithdrawFee: 0.0015,
       estimatedArrival: '~2–5 mins',
       feeTier: 'Medium–High',
       addressPrefixHint: 'Starts with 0x (42 chars)',
+      explorerName: 'Etherscan',
+      explorerTxBase: 'https://etherscan.io/tx/',
+      explorerAddressBase: 'https://etherscan.io/address/',
       isEvm: true,
       isDefault: true
     },
@@ -51,9 +66,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'BEP20',
       badge: 'Low Fee',
       minDeposit: '0.005 ETH',
+      minWithdraw: 0.002,
+      estimatedWithdrawFee: 0.0002,
       estimatedArrival: '~1–3 mins',
       feeTier: 'Low',
       addressPrefixHint: 'Starts with 0x (42 chars)',
+      explorerName: 'BscScan',
+      explorerTxBase: 'https://bscscan.com/tx/',
+      explorerAddressBase: 'https://bscscan.com/address/',
       isEvm: true,
       isDefault: false
     }
@@ -66,9 +86,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'TRC20',
       badge: 'Lowest Fee',
       minDeposit: '1.0 USDT',
+      minWithdraw: 5,
+      estimatedWithdrawFee: 1.0,
       estimatedArrival: '~1–3 mins',
       feeTier: 'Lowest',
       addressPrefixHint: 'Starts with T (34 chars)',
+      explorerName: 'Tronscan',
+      explorerTxBase: 'https://tronscan.org/#/transaction/',
+      explorerAddressBase: 'https://tronscan.org/#/address/',
       isEvm: false,
       isDefault: true
     },
@@ -79,9 +104,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'BEP20',
       badge: 'Fast & Cheap',
       minDeposit: '1.0 USDT',
+      minWithdraw: 5,
+      estimatedWithdrawFee: 0.3,
       estimatedArrival: '~1–3 mins',
       feeTier: 'Low',
       addressPrefixHint: 'Starts with 0x (42 chars)',
+      explorerName: 'BscScan',
+      explorerTxBase: 'https://bscscan.com/tx/',
+      explorerAddressBase: 'https://bscscan.com/address/',
       isEvm: true,
       isDefault: false
     },
@@ -92,9 +122,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'ERC20',
       badge: 'Widely Supported',
       minDeposit: '10.0 USDT',
+      minWithdraw: 15,
+      estimatedWithdrawFee: 5.0,
       estimatedArrival: '~3–5 mins',
       feeTier: 'Higher',
       addressPrefixHint: 'Starts with 0x (42 chars)',
+      explorerName: 'Etherscan',
+      explorerTxBase: 'https://etherscan.io/tx/',
+      explorerAddressBase: 'https://etherscan.io/address/',
       isEvm: true,
       isDefault: false
     },
@@ -105,9 +140,14 @@ export const CRYPTO_NETWORKS: Record<CryptoSymbol, CryptoNetworkOption[]> = {
       shortLabel: 'Polygon',
       badge: 'Very Low Fee',
       minDeposit: '1.0 USDT',
+      minWithdraw: 5,
+      estimatedWithdrawFee: 0.2,
       estimatedArrival: '~2–4 mins',
       feeTier: 'Very Low',
       addressPrefixHint: 'Starts with 0x (42 chars)',
+      explorerName: 'Polygonscan',
+      explorerTxBase: 'https://polygonscan.com/tx/',
+      explorerAddressBase: 'https://polygonscan.com/address/',
       isEvm: true,
       isDefault: false
     }
@@ -237,4 +277,33 @@ export function splitAddressForHighlight(address: string): { head: string; middl
     middle: clean.slice(6, -6),
     tail: clean.slice(-6)
   };
+}
+
+export function getExplorerLink(params: {
+  symbol?: string | null;
+  networkId?: string | null;
+  txHash?: string | null;
+  address?: string | null;
+}): { url: string; label: string } | null {
+  const sym = String(params.symbol || '').toLowerCase();
+  const net = findNetworkOption(sym || 'usdt', params.networkId) || (sym ? getDefaultNetwork(sym) : null);
+  if (!net) return null;
+
+  const txHash = String(params.txHash || '').trim();
+  if (txHash && txHash.length >= 24 && !txHash.startsWith('CRY-')) {
+    return {
+      url: `${net.explorerTxBase}${encodeURIComponent(txHash)}`,
+      label: `View Tx on ${net.explorerName}`
+    };
+  }
+
+  const addr = String(params.address || '').trim();
+  if (addr && addr.length >= 26) {
+    return {
+      url: `${net.explorerAddressBase}${encodeURIComponent(addr)}`,
+      label: `View on ${net.explorerName}`
+    };
+  }
+
+  return null;
 }
