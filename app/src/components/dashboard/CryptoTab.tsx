@@ -257,6 +257,13 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   useEffect(() => {
     void fetchCryptoData();
     void loadAddressBook();
+    // Silently reconcile any confirmed on-chain deposits on initial load
+    void cryptoApi.syncDeposits().then((res) => {
+      if (res.data?.success && res.data.creditedCount > 0) {
+        toast.success(res.data.message || `Credited ${res.data.creditedCount} new crypto deposit(s)!`);
+        void fetchCryptoData();
+      }
+    }).catch(() => undefined);
     const timer = setInterval(() => { void fetchCryptoData(); }, 30000);
     return () => clearInterval(timer);
   }, []);
@@ -995,8 +1002,9 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           <div className="divide-y divide-[#f0f0f0]">
             {cryptoHistory.map((tx) => {
               const txNetwork = tx.metadata?.network || tx.provider?.network || tx.details?.network || null;
-              const txSymbol = tx.metadata?.symbol || (tx.currency && tx.currency !== 'NGN' ? tx.currency : null);
-              const txHash = tx.metadata?.txid || tx.provider?.txid || tx.details?.hash || null;
+              const txSymbol = tx.crypto_details?.symbol || tx.metadata?.symbol || (tx.currency && tx.currency !== 'NGN' ? tx.currency : null);
+              const txCryptoQty = Number(tx.crypto_details?.quantity);
+              const txHash = tx.metadata?.txHash || tx.metadata?.txid || tx.provider?.txid || tx.details?.hash || null;
               const txAddr = tx.metadata?.address || tx.details?.address || null;
               const explorer = getExplorerLink({
                 symbol: txSymbol,
@@ -1010,6 +1018,13 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                   : tx.status === 'pending' || tx.status === 'processing'
                     ? 'Confirming on-chain'
                     : tx.status;
+
+              const formattedAmount =
+                Number.isFinite(txCryptoQty) && txCryptoQty > 0 && txSymbol && Number(tx.amount || 0) === 0
+                  ? `${txCryptoQty} ${String(txSymbol).toUpperCase()}`
+                  : tx.currency === 'NGN'
+                    ? `₦${Number(tx.amount || 0).toLocaleString()}`
+                    : `${Number(tx.amount || 0)} ${(tx.currency || '').toUpperCase()}`;
 
               return (
                 <div key={tx.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -1036,11 +1051,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                     )}
                   </div>
                   <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
-                    <p className="font-bold text-[#1a1a1a]">
-                      {tx.currency === 'NGN'
-                        ? `₦${Number(tx.amount || 0).toLocaleString()}`
-                        : `${Number(tx.amount || 0)} ${(tx.currency || '').toUpperCase()}`}
-                    </p>
+                    <p className="font-bold text-[#1a1a1a]">{formattedAmount}</p>
                     <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                       tx.status === 'completed' ? 'bg-emerald-50 text-emerald-700' :
                       tx.status === 'failed' ? 'bg-red-50 text-red-700' :

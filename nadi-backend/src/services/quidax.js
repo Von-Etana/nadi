@@ -449,16 +449,46 @@ class QuidaxService {
   }
 
   /**
-   * Fetch recent deposits for a Quidax sub-user (used to reconcile missed webhooks)
+   * Fetch recent deposits for a Quidax sub-user (queries each supported currency so Quidax never omits altcoins like BNB/SOL/USDC)
    */
   async getDeposits(quidaxUserId, { currency } = {}) {
     this.ensureConfigured();
-    const params = {
-      ...(currency ? { currency: String(currency).toLowerCase() } : {})
-    };
-    const res = await this.client.get(`/users/${quidaxUserId}/deposits`, { params });
-    const data = this.normalizeApiData(res);
-    return Array.isArray(data) ? data : [];
+    const currenciesToQuery = currency
+      ? [String(currency).toLowerCase()]
+      : SUPPORTED_CRYPTO_SYMBOLS;
+
+    const requests = [
+      ...currenciesToQuery.map((sym) =>
+        this.client.get(`/users/${quidaxUserId}/deposits`, {
+          params: { currency: sym }
+        })
+      ),
+      ...currenciesToQuery.map((sym) =>
+        this.client.get(`/users/${quidaxUserId}/deposits`, {
+          params: { currency: sym, state: 'accepted' }
+        })
+      )
+    ];
+
+    if (!currency) {
+      requests.push(this.client.get(`/users/${quidaxUserId}/deposits`));
+    }
+
+    const settled = await Promise.allSettled(requests);
+    const byId = new Map();
+
+    for (const outcome of settled) {
+      if (outcome.status !== 'fulfilled') continue;
+      const data = this.normalizeApiData(outcome.value);
+      const rows = Array.isArray(data) ? data : (Array.isArray(data?.deposits) ? data.deposits : []);
+      for (const dep of rows) {
+        if (dep && dep.id && !byId.has(String(dep.id))) {
+          byId.set(String(dep.id), dep);
+        }
+      }
+    }
+
+    return Array.from(byId.values());
   }
 
   /**

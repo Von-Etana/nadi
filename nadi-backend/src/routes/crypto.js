@@ -875,8 +875,22 @@ router.post('/sync-deposits', auth, async (req, res) => {
     const deposits = await quidaxService.getDeposits(quidaxUserId);
     const confirmedStates = new Set(['accepted', 'completed', 'confirmed', 'done', 'successful', 'checked']);
 
+    logger.info(
+      `Crypto deposit sync for user ${req.user.id} (quidax ${quidaxUserId}): found ${deposits.length} provider deposits`,
+      {
+        summary: deposits.slice(0, 10).map((d) => ({
+          id: d?.id,
+          currency: d?.currency,
+          amount: d?.amount,
+          status: d?.status || d?.state
+        }))
+      }
+    );
+
     let creditedCount = 0;
+    let pendingCount = 0;
     const credited = [];
+    const pendingDeposits = [];
     const errors = [];
 
     for (const dep of deposits) {
@@ -888,7 +902,12 @@ router.post('/sync-deposits', auth, async (req, res) => {
 
       if (!SUPPORTED_CRYPTO_SYMBOLS.includes(symbol)) continue;
       if (!Number.isFinite(amount) || amount <= 0 || !depositId) continue;
-      if (state && !confirmedStates.has(state)) continue;
+
+      if (state && !confirmedStates.has(state)) {
+        pendingCount += 1;
+        pendingDeposits.push({ depositId, symbol: symbol.toUpperCase(), amount, status: state });
+        continue;
+      }
 
       const { data: result, error: rpcErr } = await supabase.rpc('process_crypto_deposit', {
         p_provider_user_id: String(quidaxUserId),
@@ -920,13 +939,17 @@ router.post('/sync-deposits', auth, async (req, res) => {
     res.json({
       success: true,
       creditedCount,
+      pendingCount,
       checkedCount: deposits.length,
       credited,
+      ...(pendingDeposits.length > 0 ? { pendingDeposits } : {}),
       ...(errors.length > 0 ? { warnings: errors } : {}),
       message:
         creditedCount > 0
           ? `Credited ${creditedCount} new crypto deposit${creditedCount > 1 ? 's' : ''}!`
-          : 'Your crypto deposits are up to date.'
+          : pendingCount > 0
+            ? `Found ${pendingCount} incoming deposit${pendingCount > 1 ? 's' : ''} still awaiting blockchain confirmations.`
+            : 'Your crypto deposits are up to date.'
     });
   } catch (error) {
     logger.error('Sync crypto deposits error:', error);
