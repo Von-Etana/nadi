@@ -20,7 +20,6 @@ import {
   RefreshCw,
   Search,
   Settings,
-  ShieldCheck,
   SlidersHorizontal,
   Truck,
   Users,
@@ -77,6 +76,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { adminApi } from '@/services/api';
 import { AdminLoansPanel } from '@/components/admin/AdminLoansPanel';
 import { AdminCustomerDetailView } from '@/components/admin/AdminCustomerDetailView';
+import { AdminSupportDetailView } from '@/components/admin/AdminSupportDetailView';
 import { supabase } from '@/lib/supabase';
 
 type AdminTab = 'dashboard' | 'operations' | 'loans' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
@@ -99,6 +99,7 @@ type OperationOrder = {
 };
 type SupportTicket = {
   id: string;
+  user_id?: string;
   reference: string;
   subject: string;
   message: string;
@@ -106,12 +107,14 @@ type SupportTicket = {
   priority: string;
   status: string;
   assigned_to?: string | null;
+  assigned_to_label?: string | null;
+  assigned_to_email?: string | null;
   admin_notes?: string | null;
-  replies?: Array<{ authorType?: string; message?: string; createdAt?: string }>;
+  replies?: Array<{ id?: string; authorId?: string; authorName?: string; authorType?: string; message?: string; createdAt?: string }>;
   reply_count?: number;
   created_at: string;
   updated_at: string;
-  user?: UserSummary;
+  user?: UserSummary & { id?: string };
 };
 type AdminUser = UserSummary & {
   id: string;
@@ -388,8 +391,6 @@ const AdminDashboard = () => {
   // Modals state
   const [selectedOrder, setSelectedOrder] = useState<OperationOrder | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
-  const [supportReply, setSupportReply] = useState('');
-  const [supportNote, setSupportNote] = useState('');
   const [statusDialog, setStatusDialog] = useState<{ open: boolean; order?: Record<string, unknown>; module?: 'fuel' | 'logistics' }>({ open: false });
   const [nextStatus, setNextStatus] = useState('accepted');
   const [adminNote, setAdminNote] = useState('');
@@ -660,46 +661,6 @@ const AdminDashboard = () => {
       await loadAdminData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update order');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleTicketUpdate = async (ticket: SupportTicket, updates: { status?: string; priority?: string; assignedTo?: string; adminNotes?: string }) => {
-    try {
-      setActionLoading(true);
-      const res = await adminApi.updateSupportTicket(ticket.id, updates);
-      if (res.error || !res.data?.success) {
-        throw new Error(res.error || res.data?.message || 'Failed to update ticket');
-      }
-      setSelectedTicket(res.data?.ticket || null);
-      toast.success('Support ticket updated');
-      await loadAdminData();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update ticket');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleTicketReply = async () => {
-    if (!selectedTicket || !supportReply.trim()) return;
-    try {
-      setActionLoading(true);
-      const res = await adminApi.replySupportTicket(selectedTicket.id, {
-        message: supportReply.trim(),
-        status: selectedTicket.category === 'chat' ? 'open' : 'waiting_customer',
-        assignedTo: selectedTicket.assigned_to || user?.email || user?.id
-      });
-      if (res.error || !res.data?.success) {
-        throw new Error(res.error || res.data?.message || 'Failed to send reply');
-      }
-      setSelectedTicket(res.data?.ticket || null);
-      setSupportReply('');
-      toast.success('Reply sent to customer');
-      await loadAdminData();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to send reply');
     } finally {
       setActionLoading(false);
     }
@@ -1199,7 +1160,15 @@ const AdminDashboard = () => {
                       <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Support Needing Attention</CardTitle></CardHeader>
                       <CardContent className="space-y-2.5 p-4 sm:p-6 pt-0 sm:pt-0">
                         {supportTickets.slice(0, 5).map((ticket) => (
-                          <button key={ticket.id} type="button" onClick={() => setSelectedTicket(ticket)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50 min-w-0">
+                          <button
+                            key={ticket.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTicket(ticket);
+                              setActiveTab('support');
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50 min-w-0"
+                          >
                             <span className="min-w-0">
                               <span className="block font-semibold text-sm truncate">{ticket.subject}</span>
                               <span className="block text-xs text-slate-500 truncate">{ticket.reference} · {userName(ticket.user)}</span>
@@ -1241,7 +1210,26 @@ const AdminDashboard = () => {
 
               {activeTab === 'operations' && queuePanel}
 
-              {activeTab === 'support' && (
+              {activeTab === 'support' && selectedTicket && (
+                <AdminSupportDetailView
+                  ticket={selectedTicket}
+                  currentAdmin={user ? { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } : null}
+                  staffMembers={users.filter((u) => u.role === 'admin' || u.role === 'super_admin')}
+                  onBack={() => setSelectedTicket(null)}
+                  onTicketUpdated={(updated) => {
+                    setSelectedTicket(updated);
+                    setSupportTickets((prev) => prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)));
+                  }}
+                  onOpenCustomerProfile={(uid) => {
+                    setSelectedTicket(null);
+                    setSelectedCustomerId(uid);
+                    setActiveTab('users');
+                  }}
+                  onRefreshAll={loadAdminData}
+                />
+              )}
+
+              {activeTab === 'support' && !selectedTicket && (
                 <Card className="min-w-0 overflow-hidden">
                   <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between p-4 sm:p-6">
                     <CardTitle className="text-base sm:text-lg">Customer Support Console</CardTitle>
@@ -1279,8 +1267,8 @@ const AdminDashboard = () => {
                               <TableCell className="whitespace-nowrap">{userName(ticket.user)}</TableCell>
                               <TableCell className="whitespace-nowrap"><Badge className={priorityClass(ticket.priority)}>{ticket.priority}</Badge></TableCell>
                               <TableCell className="whitespace-nowrap"><Badge className={statusClass(ticket.status)}>{ticket.status}</Badge></TableCell>
-                              <TableCell className="whitespace-nowrap">{ticket.assigned_to || 'Unassigned'}</TableCell>
-                              <TableCell className="text-right whitespace-nowrap"><Button size="sm" onClick={() => { setSelectedTicket(ticket); setSupportNote(ticket.admin_notes || ''); }}>Open</Button></TableCell>
+                              <TableCell className="whitespace-nowrap">{ticket.assigned_to_label || ticket.assigned_to_email || ticket.assigned_to || 'Unassigned'}</TableCell>
+                              <TableCell className="text-right whitespace-nowrap"><Button size="sm" onClick={() => setSelectedTicket(ticket)}>Open</Button></TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -2429,44 +2417,6 @@ const AdminDashboard = () => {
             <div><Label>Note</Label><Textarea value={adminNote} onChange={(event) => setAdminNote(event.target.value)} placeholder="Customer-visible update or internal proof note" /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setStatusDialog({ open: false })}>Cancel</Button><Button onClick={handleManualStatus} disabled={actionLoading}>{actionLoading ? 'Saving...' : 'Update Status'}</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!selectedTicket} onOpenChange={(open) => !open && setSelectedTicket(null)}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
-          <DialogHeader>
-            <DialogTitle>{selectedTicket?.subject}</DialogTitle>
-            <DialogDescription>{selectedTicket?.reference} · {selectedTicket ? userName(selectedTicket.user) : ''}</DialogDescription>
-          </DialogHeader>
-          {selectedTicket && (
-            <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-              <div className="space-y-3">
-                <div className="rounded-lg border border-slate-200 p-3">
-                  <p className="text-sm text-slate-500">{selectedTicket.message}</p>
-                </div>
-                <div className="max-h-56 space-y-2 overflow-auto">
-                  {(selectedTicket.replies || []).map((reply, index) => (
-                    <div key={`${reply.createdAt}-${index}`} className="rounded-lg border border-slate-200 p-3">
-                      <div className="mb-1 flex justify-between text-xs text-slate-500"><span>{reply.authorType || 'customer'}</span><span>{formatDate(reply.createdAt)}</span></div>
-                      <p className="text-sm">{reply.message}</p>
-                    </div>
-                  ))}
-                </div>
-                <Textarea value={supportReply} onChange={(event) => setSupportReply(event.target.value)} placeholder="Reply to customer" />
-              </div>
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2">
-                  <Badge className={priorityClass(selectedTicket.priority)}>{selectedTicket.priority}</Badge>
-                  <Badge className={statusClass(selectedTicket.status)}>{selectedTicket.status}</Badge>
-                </div>
-                <div><Label>Status</Label><Select value={selectedTicket.status} onValueChange={(status) => handleTicketUpdate(selectedTicket, { status })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">Open</SelectItem><SelectItem value="in_progress">In progress</SelectItem><SelectItem value="waiting_customer">Waiting customer</SelectItem><SelectItem value="resolved">Resolved</SelectItem><SelectItem value="closed">Closed</SelectItem></SelectContent></Select></div>
-                <div><Label>Priority</Label><Select value={selectedTicket.priority} onValueChange={(priority) => handleTicketUpdate(selectedTicket, { priority })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="low">Low</SelectItem><SelectItem value="normal">Normal</SelectItem><SelectItem value="high">High</SelectItem><SelectItem value="urgent">Urgent</SelectItem></SelectContent></Select></div>
-                <div><Label>Admin notes</Label><Textarea value={supportNote} onChange={(event) => setSupportNote(event.target.value)} placeholder="Internal support notes" /></div>
-                <Button variant="outline" onClick={() => handleTicketUpdate(selectedTicket, { assignedTo: user?.email || user?.id, adminNotes: supportNote })} disabled={actionLoading} className="w-full"><ShieldCheck className="h-4 w-4" />Assign to me</Button>
-                <Button onClick={handleTicketReply} disabled={actionLoading || !supportReply.trim()} className="w-full"><Headphones className="h-4 w-4" />Send Reply</Button>
-              </div>
-            </div>
-          )}
         </DialogContent>
       </Dialog>
     </div>

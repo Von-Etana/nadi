@@ -15,9 +15,9 @@ const {
   enrichLoanWithLiveMetrics
 } = require('../services/loanMonitor');
 
-async function logAdminAction(req, action, targetType, targetId, details = {}) {
+async function logAdminAction(req, action, targetType, targetId, details = {}, { critical = false } = {}) {
   try {
-    await supabase.from('admin_audit_logs').insert({
+    const { error } = await supabase.from('admin_audit_logs').insert({
       admin_id: req.user?.id || null,
       admin_email: req.user?.email || null,
       action,
@@ -26,8 +26,12 @@ async function logAdminAction(req, action, targetType, targetId, details = {}) {
       details,
       ip_address: req.ip || req.headers?.['x-forwarded-for'] || null
     });
+    if (error) throw error;
   } catch (err) {
-    logger.warn('Audit log write warning:', err.message);
+    logger.error(`Audit log write failed (${action}):`, err.message);
+    if (critical && process.env.NODE_ENV === 'production') {
+      throw new Error('Mandatory security audit logging failed');
+    }
   }
 }
 
@@ -155,9 +159,21 @@ function sanitizeSupportTicket(ticket) {
   };
 }
 
-// All admin routes require authentication + admin/super_admin role
+// All admin routes require authentication + admin/super_admin role + MFA in production
 router.use(auth);
 router.use(authorize('admin', 'super_admin'));
+router.use((req, res, next) => {
+  if (process.env.NODE_ENV === 'production' && process.env.ENFORCE_ADMIN_MFA !== 'false') {
+    if (!req.user?.two_factor_auth?.enabled) {
+      return res.status(403).json({
+        success: false,
+        code: 'ADMIN_MFA_REQUIRED',
+        message: 'Two-factor authentication must be enabled on your administrator account before accessing admin controls.'
+      });
+    }
+  }
+  next();
+});
 
 function sanitizePostgrestSearch(value) {
   return String(value || '').replace(/[,().*%\\]/g, ' ').trim().slice(0, 100);
@@ -657,7 +673,7 @@ router.post('/users/:id/wallet-adjust', authorize('super_admin'), async (req, re
     }).catch(err => logger.error('Wallet adjust notification error:', err));
 
     logger.info(`Admin ${req.user.email} adjusted wallet for ${user.email} (${normalizedType} ₦${numericAmount}): ${explanation}`);
-    void logAdminAction(req, 'user.wallet_adjust', 'user', user.id, { type: normalizedType, amount: numericAmount, reason: explanation, reference });
+    await logAdminAction(req, 'user.wallet_adjust', 'user', user.id, { type: normalizedType, amount: numericAmount, reason: explanation, reference }, { critical: true });
 
     res.json({
       success: true,
@@ -1379,7 +1395,7 @@ router.get('/support/tickets', async (req, res) => {
     const { status, priority, category, search, limit = 100 } = req.query;
     let query = supabase
       .from('support_tickets')
-      .select('*, user:users(first_name,last_name,email,phone)')
+      .select('*')
       .order('updated_at', { ascending: false })
       .limit(Math.min(100, Math.max(1, parseInt(limit, 10) || 100)));
 
@@ -1396,9 +1412,47 @@ router.get('/support/tickets', async (req, res) => {
     const { data: tickets, error } = await query;
     if (error) throw error;
 
+    const rows = tickets || [];
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const userIds = Array.from(new Set(
+      rows.flatMap((t) => [
+        t.user_id,
+        t.assigned_to && uuidRegex.test(String(t.assigned_to)) ? String(t.assigned_to) : null
+      ]).filter(Boolean)
+    ));
+
+    const userMap = new Map();
+    if (userIds.length > 0) {
+      try {
+        const { data: relatedUsers } = await supabase
+          .from('users')
+          .select('id, first_name, last_name, email, phone, role')
+          .in('id', userIds);
+        for (const u of relatedUsers || []) {
+          userMap.set(u.id, u);
+        }
+      } catch (lookupErr) {
+        logger.warn('Support ticket user enrichment skipped:', lookupErr.message);
+      }
+    }
+
+    const enriched = rows.map((t) => {
+      const customer = userMap.get(t.user_id) || null;
+      const assignedUser = t.assigned_to && uuidRegex.test(String(t.assigned_to)) ? userMap.get(String(t.assigned_to)) : null;
+      const assignedLabel = assignedUser
+        ? (`${assignedUser.first_name || ''} ${assignedUser.last_name || ''}`.trim() || assignedUser.email)
+        : t.assigned_to;
+      return sanitizeSupportTicket({
+        ...t,
+        user: customer,
+        assigned_to_label: assignedLabel || null,
+        assigned_to_email: assignedUser?.email || (t.assigned_to && String(t.assigned_to).includes('@') ? String(t.assigned_to) : null)
+      });
+    });
+
     res.json({
       success: true,
-      tickets: (tickets || []).map(sanitizeSupportTicket)
+      tickets: enriched
     });
   } catch (error) {
     logger.error('Admin get support tickets error:', error);
@@ -1406,11 +1460,53 @@ router.get('/support/tickets', async (req, res) => {
   }
 });
 
+async function attachSupportTicketUsers(ticket) {
+  if (!ticket) return ticket;
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ids = [ticket.user_id];
+  if (ticket.assigned_to && uuidRegex.test(String(ticket.assigned_to))) {
+    ids.push(String(ticket.assigned_to));
+  }
+  const map = new Map();
+  try {
+    const { data: usersRows } = await supabase
+      .from('users')
+      .select('id, first_name, last_name, email, phone, role')
+      .in('id', Array.from(new Set(ids.filter(Boolean))));
+    for (const u of usersRows || []) {
+      map.set(u.id, u);
+    }
+  } catch (_) {
+    // Non-blocking enrichment
+  }
+  const customer = map.get(ticket.user_id) || null;
+  const assignedUser = ticket.assigned_to && uuidRegex.test(String(ticket.assigned_to)) ? map.get(String(ticket.assigned_to)) : null;
+  const assignedLabel = assignedUser
+    ? (`${assignedUser.first_name || ''} ${assignedUser.last_name || ''}`.trim() || assignedUser.email)
+    : ticket.assigned_to;
+  return sanitizeSupportTicket({
+    ...ticket,
+    user: customer,
+    assigned_to_label: assignedLabel || null,
+    assigned_to_email: assignedUser?.email || (ticket.assigned_to && String(ticket.assigned_to).includes('@') ? String(ticket.assigned_to) : null)
+  });
+}
+
 router.patch('/support/tickets/:id', async (req, res) => {
   try {
     const allowedStatuses = ['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'];
     const allowedPriorities = ['low', 'normal', 'high', 'urgent'];
     const updates = {};
+
+    const { data: existing, error: existingErr } = await supabase
+      .from('support_tickets')
+      .select('*')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (existingErr || !existing) {
+      return res.status(404).json({ success: false, message: 'Support ticket not found' });
+    }
 
     if (req.body.status) {
       if (!allowedStatuses.includes(req.body.status)) {
@@ -1427,7 +1523,26 @@ router.patch('/support/tickets/:id', async (req, res) => {
       updates.priority = req.body.priority;
     }
 
-    if (req.body.assignedTo !== undefined) updates.assigned_to = String(req.body.assignedTo || '').trim() || null;
+    let resolvedAssignedUuid = null;
+    if (req.body.assignedTo !== undefined) {
+      const rawAssigned = String(req.body.assignedTo || '').trim();
+      updates.assigned_to = rawAssigned || null;
+      if (rawAssigned) {
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (uuidRegex.test(rawAssigned)) {
+          resolvedAssignedUuid = rawAssigned;
+        } else if (rawAssigned.includes('@')) {
+          const { data: staffRow } = await supabase
+            .from('users')
+            .select('id')
+            .eq('email', rawAssigned.toLowerCase())
+            .maybeSingle();
+          resolvedAssignedUuid = staffRow?.id || req.user.id;
+        } else {
+          resolvedAssignedUuid = req.user.id;
+        }
+      }
+    }
     if (req.body.adminNotes !== undefined) updates.admin_notes = String(req.body.adminNotes || '').trim() || null;
 
     if (Object.keys(updates).length === 0) {
@@ -1436,29 +1551,170 @@ router.patch('/support/tickets/:id', async (req, res) => {
 
     updates.updated_at = new Date().toISOString();
 
-    const { data: ticket, error } = await supabase
+    let { data: ticket, error } = await supabase
       .from('support_tickets')
       .update(updates)
-      .eq('id', req.params.id)
-      .select('*, user:users(first_name,last_name,email,phone)')
+      .eq('id', existing.id)
+      .select('*')
       .maybeSingle();
 
-    if (error || !ticket) {
-      return res.status(404).json({ success: false, message: 'Support ticket not found' });
+    // Resilient fallback if live DB has UUID assigned_to column
+    if (error && (error.code === '22P02' || error.code === '23503' || String(error.message || '').includes('assigned_to'))) {
+      logger.warn('Support ticket update retrying with UUID assigned_to:', { code: error.code, message: error.message });
+      const retryUpdates = { ...updates, assigned_to: resolvedAssignedUuid };
+      const retryRes = await supabase
+        .from('support_tickets')
+        .update(retryUpdates)
+        .eq('id', existing.id)
+        .select('*')
+        .maybeSingle();
+      ticket = retryRes.data;
+      error = retryRes.error;
     }
 
-    await createNotification({
-      user_id: ticket.user_id,
-      type: 'support',
-      title: 'Support Ticket Updated',
-      message: `Your support ticket ${ticket.reference} is now ${ticket.status.replaceAll('_', ' ')}.`,
-      related_to: { table: 'support_tickets', id: ticket.id }
-    }).catch(err => logger.error('Support ticket update notification error:', err));
+    if (error || !ticket) {
+      logger.error('Admin update support ticket DB error:', error);
+      return res.status(500).json({ success: false, message: error?.message || 'Failed to update support ticket' });
+    }
 
-    res.json({ success: true, message: 'Support ticket updated', ticket: sanitizeSupportTicket(ticket) });
+    if (updates.status && updates.status !== existing.status) {
+      await createNotification({
+        user: ticket.user_id,
+        type: 'support',
+        title: 'Support Ticket Updated',
+        message: `Your support ticket ${ticket.reference} is now ${ticket.status.replaceAll('_', ' ')}.`,
+        relatedTo: { table: 'support_tickets', id: ticket.id }
+      }).catch(err => logger.error('Support ticket update notification error:', err));
+    }
+
+    const enrichedTicket = await attachSupportTicketUsers(ticket);
+    res.json({ success: true, message: 'Support ticket updated', ticket: enrichedTicket });
   } catch (error) {
     logger.error('Admin update support ticket error:', error);
     res.status(500).json({ success: false, message: 'Failed to update support ticket' });
+  }
+});
+
+// @route   POST /api/v1/admin/support/tickets/:id/transfer
+// @desc    Transfer a support ticket or live chat session to another staff member
+// @access  Private (Admin)
+router.post('/support/tickets/:id/transfer', async (req, res) => {
+  try {
+    const targetStaffId = String(req.body.staffId || '').trim();
+    const note = String(req.body.note || '').trim();
+    const notifyCustomer = req.body.notifyCustomer !== false;
+
+    if (!targetStaffId) {
+      return res.status(400).json({ success: false, message: 'Please select a staff member to transfer to' });
+    }
+
+    const { data: existing, error: existingErr } = await supabase
+      .from('support_tickets')
+      .select('*')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (existingErr || !existing) {
+      return res.status(404).json({ success: false, message: 'Support ticket not found' });
+    }
+
+    const { data: targetStaff, error: staffErr } = await supabase
+      .from('users')
+      .select('id, first_name, last_name, email, role')
+      .eq('id', targetStaffId)
+      .in('role', ['admin', 'super_admin'])
+      .maybeSingle();
+
+    if (staffErr || !targetStaff) {
+      return res.status(404).json({ success: false, message: 'Target staff member not found' });
+    }
+
+    const fromName = `${req.user.first_name || ''} ${req.user.last_name || ''}`.trim() || req.user.email || 'Staff';
+    const toName = `${targetStaff.first_name || ''} ${targetStaff.last_name || ''}`.trim() || targetStaff.email;
+    const timestamp = new Date().toISOString();
+
+    const transferLogLine = `[${new Date().toLocaleString('en-NG')}] Transferred from ${fromName} to ${toName}${note ? `: ${note}` : ''}`;
+    const nextNotes = [existing.admin_notes, transferLogLine].filter(Boolean).join('\n');
+
+    const replies = Array.isArray(existing.replies) ? [...existing.replies] : [];
+    if (notifyCustomer && existing.category === 'chat') {
+      replies.push({
+        id: `transfer-${Date.now()}`,
+        authorId: 'system-agent',
+        authorType: 'agent',
+        authorName: 'Kerma Support',
+        message: `Your conversation has been transferred to ${toName}, who will continue assisting you shortly.`,
+        createdAt: timestamp
+      });
+    }
+
+    const baseUpdates = {
+      assigned_to: targetStaff.email || targetStaff.id,
+      admin_notes: nextNotes,
+      replies,
+      status: existing.status === 'closed' ? 'open' : existing.status,
+      updated_at: timestamp
+    };
+
+    let { data: ticket, error } = await supabase
+      .from('support_tickets')
+      .update(baseUpdates)
+      .eq('id', existing.id)
+      .select('*')
+      .maybeSingle();
+
+    if (error && (error.code === '22P02' || error.code === '23503' || String(error.message || '').includes('assigned_to'))) {
+      const retryRes = await supabase
+        .from('support_tickets')
+        .update({ ...baseUpdates, assigned_to: targetStaff.id })
+        .eq('id', existing.id)
+        .select('*')
+        .maybeSingle();
+      ticket = retryRes.data;
+      error = retryRes.error;
+    }
+
+    if (error || !ticket) {
+      logger.error('Admin transfer support ticket DB error:', error);
+      return res.status(500).json({ success: false, message: error?.message || 'Failed to transfer support ticket' });
+    }
+
+    await createNotification({
+      user: targetStaff.id,
+      type: 'support',
+      title: 'Support Chat Transferred to You',
+      message: `${fromName} transferred ${ticket.reference} (${ticket.subject}) to you.${note ? ` Note: ${note}` : ''}`,
+      relatedTo: { table: 'support_tickets', id: ticket.id }
+    }).catch(() => undefined);
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('admin').emit('support_ticket_transferred', {
+        ticketId: ticket.id,
+        reference: ticket.reference,
+        fromStaff: fromName,
+        toStaffId: targetStaff.id,
+        toStaffName: toName
+      });
+    }
+
+    await logAdminAction(req, 'support.ticket.transfer', 'support_ticket', ticket.id, {
+      reference: ticket.reference,
+      fromStaff: fromName,
+      toStaffId: targetStaff.id,
+      toStaffEmail: targetStaff.email,
+      note
+    });
+
+    const enrichedTicket = await attachSupportTicketUsers(ticket);
+    res.json({
+      success: true,
+      message: `Transferred to ${toName}`,
+      ticket: enrichedTicket
+    });
+  } catch (error) {
+    logger.error('Admin transfer support ticket error:', error);
+    res.status(500).json({ success: false, message: 'Failed to transfer support ticket' });
   }
 });
 
@@ -1492,25 +1748,80 @@ router.post('/support/tickets/:id/reply', async (req, res) => {
       }
     ];
 
-    const nextStatus = req.body.status || 'waiting_customer';
+    const nextStatus = req.body.status || (existing.category === 'chat' ? 'open' : 'waiting_customer');
     const allowedReplyStatuses = ['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'];
     if (!allowedReplyStatuses.includes(nextStatus)) {
       return res.status(400).json({ success: false, message: 'Invalid ticket status' });
     }
 
-    const { data: ticket, error } = await supabase
+    const assignedValue = req.body.assignedTo || existing.assigned_to || req.user.email || req.user.id;
+    const baseUpdate = {
+      replies: nextReplies,
+      status: nextStatus,
+      assigned_to: assignedValue,
+      updated_at: new Date().toISOString()
+    };
+
+    let { data: ticket, error } = await supabase
       .from('support_tickets')
-      .update({
-        replies: nextReplies,
-        status: nextStatus,
-        assigned_to: req.body.assignedTo || existing.assigned_to || req.user.email || req.user.id,
-        updated_at: new Date().toISOString()
-      })
+      .update(baseUpdate)
       .eq('id', existing.id)
-      .select('*, user:users(first_name,last_name,email,phone)')
+      .select('*')
       .single();
 
-    if (error) throw error;
+    // Resilient fallback if live DB has UUID assigned_to or narrower status CHECK constraint
+    if (error) {
+      logger.warn('Admin reply primary update failed, attempting schema-compatible fallback:', {
+        code: error.code,
+        message: error.message,
+        details: error.details
+      });
+
+      const retryUpdate = { ...baseUpdate };
+      if (error.code === '22P02' || error.code === '23503' || String(error.message || '').includes('assigned_to')) {
+        retryUpdate.assigned_to = req.user.id;
+      }
+      if (error.code === '23514' || String(error.message || '').includes('status')) {
+        retryUpdate.status = existing.status || 'open';
+      }
+
+      const retryRes = await supabase
+        .from('support_tickets')
+        .update(retryUpdate)
+        .eq('id', existing.id)
+        .select('*')
+        .single();
+
+      if (retryRes.error) {
+        // Final fallback: update only replies + updated_at
+        const minimalRes = await supabase
+          .from('support_tickets')
+          .update({
+            replies: nextReplies,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', existing.id)
+          .select('*')
+          .single();
+        ticket = minimalRes.data;
+        error = minimalRes.error;
+      } else {
+        ticket = retryRes.data;
+        error = null;
+      }
+    }
+
+    if (error || !ticket) throw error || new Error('Support ticket update returned no row');
+
+    // Attach customer profile separately to avoid PostgREST FK join ambiguities on UPDATE
+    if (ticket.user_id) {
+      const { data: customerUser } = await supabase
+        .from('users')
+        .select('first_name,last_name,email,phone')
+        .eq('id', ticket.user_id)
+        .maybeSingle();
+      ticket.user = customerUser || null;
+    }
 
     await createNotification({
       user_id: ticket.user_id,
@@ -1520,7 +1831,7 @@ router.post('/support/tickets/:id/reply', async (req, res) => {
       related_to: { table: 'support_tickets', id: ticket.id }
     }).catch(err => logger.error('Support reply notification error:', err));
 
-    const io = req.app.get('io');
+    const io = req.app?.get?.('io');
     if (io) {
       io.to(`user:${ticket.user_id}`).emit('support_chat_reply', {
         ticketId: ticket.id,
@@ -1531,7 +1842,12 @@ router.post('/support/tickets/:id/reply', async (req, res) => {
 
     res.json({ success: true, message: 'Support reply sent', ticket: sanitizeSupportTicket(ticket) });
   } catch (error) {
-    logger.error('Admin reply support ticket error:', error);
+    logger.error('Admin reply support ticket error:', {
+      message: error?.message,
+      code: error?.code,
+      details: error?.details,
+      hint: error?.hint
+    });
     res.status(500).json({ success: false, message: 'Failed to reply to support ticket' });
   }
 });
@@ -1643,7 +1959,7 @@ router.put('/settings', authorize('super_admin'), async (req, res) => {
     if (error) throw error;
 
     logger.info(`Admin ${req.user.email} updated platform settings: ${JSON.stringify(Object.keys(updates))}`);
-    void logAdminAction(req, 'settings.update', 'operational_settings', Object.keys(updates).join(','), { keys: Object.keys(updates) });
+    await logAdminAction(req, 'settings.update', 'operational_settings', Object.keys(updates).join(','), { keys: Object.keys(updates) }, { critical: true });
     res.json({ success: true, message: 'Settings updated', settings: await readOperationalSettings() });
   } catch (error) {
     logger.error('Update settings error:', error);

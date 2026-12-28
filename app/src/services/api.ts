@@ -759,6 +759,10 @@ export const adminApi = {
     return httpClient.post(`/admin/support/tickets/${id}/reply`, data);
   },
 
+  async transferSupportTicket(id: string, data: { staffId: string; note?: string; notifyCustomer?: boolean }) {
+    return httpClient.post(`/admin/support/tickets/${id}/transfer`, data);
+  },
+
   // Settings
   async getSettings() {
     return httpClient.get('/admin/settings');
