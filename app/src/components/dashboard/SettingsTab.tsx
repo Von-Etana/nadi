@@ -50,6 +50,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
   const [twoFactorMode, setTwoFactorMode] = useState<'idle' | 'setup' | 'disable'>('idle');
   const [twoFactorLoading, setTwoFactorLoading] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorPassword, setTwoFactorPassword] = useState('');
   const [twoFactorSecret, setTwoFactorSecret] = useState('');
   const [twoFactorQrCode, setTwoFactorQrCode] = useState('');
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
@@ -205,6 +206,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
   const resetTwoFactorPanel = () => {
     setTwoFactorMode('idle');
     setTwoFactorCode('');
+    setTwoFactorPassword('');
     setTwoFactorSecret('');
     setTwoFactorQrCode('');
     setTwoFactorError(null);
@@ -298,6 +300,10 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
   };
 
   const handleDisable2FA = async () => {
+    if (!twoFactorPassword) {
+      setTwoFactorError('Enter your account password to disable 2FA.');
+      return;
+    }
     if (!twoFactorCode.trim()) {
       setTwoFactorError('Enter your authenticator code to disable 2FA.');
       return;
@@ -306,7 +312,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
     try {
       setTwoFactorLoading(true);
       setTwoFactorError(null);
-      const res = await authApi.disable2FA(twoFactorCode.trim());
+      const res = await authApi.disable2FA(twoFactorCode.trim(), twoFactorPassword);
 
       if (res.error || !res.data?.success) {
         setTwoFactorError(res.error || 'Invalid verification code.');
@@ -655,7 +661,7 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-sm font-bold text-[#1a1a1a]">Disable two-factor authentication</p>
-                    <p className="text-xs text-[#666] mt-1">Enter a current authenticator code to confirm.</p>
+                    <p className="text-xs text-[#666] mt-1">Enter your password and a current authenticator code to confirm.</p>
                   </div>
                   <button
                     type="button"
@@ -666,6 +672,15 @@ export const SettingsTab = ({ user }: SettingsTabProps) => {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+                <Input
+                  type="password"
+                  value={twoFactorPassword}
+                  onChange={(event) => setTwoFactorPassword(event.target.value)}
+                  placeholder="Current account password"
+                  className="h-11 rounded-xl"
+                  disabled={twoFactorLoading}
+                  autoComplete="current-password"
+                />
                 <div className="flex gap-2">
                   <Input
                     value={twoFactorCode}
