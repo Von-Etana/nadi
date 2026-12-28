@@ -170,8 +170,8 @@ export const authApi = {
     return httpClient.post('/auth/2fa/verify', { code });
   },
 
-  async disable2FA(code: string) {
-    return httpClient.post('/auth/2fa/disable', { code });
+  async disable2FA(code: string, password: string) {
+    return httpClient.post('/auth/2fa/disable', { code, password });
   },
 
   async updateTransactionPin(data: { currentPin?: string; newPin: string }) {
@@ -240,6 +240,10 @@ export const walletApi = {
 
   async verifyFunding(data: { txRef: string; transactionId?: string }) {
     return httpClient.post('/wallet/fund/verify', data);
+  },
+
+  async syncDeposits() {
+    return httpClient.post('/wallet/sync-deposits', {});
   },
 
   async transfer(data: {

@@ -61,7 +61,11 @@ router.post('/flutterwave', async (req, res) => {
     res.status(200).json({ received: true });
   } catch (error) {
     if (claimedEventId) {
-      await supabase.from('idempotency_keys').delete().eq('event_id', claimedEventId).catch(() => undefined);
+      try {
+        await supabase.from('idempotency_keys').delete().eq('event_id', claimedEventId);
+      } catch (_) {
+        // Ignore cleanup failure
+      }
     }
     logger.error('Flutterwave webhook error:', error);
     res.status(500).json({ message: 'Webhook processing failed' });
@@ -165,11 +169,33 @@ router.post('/quidax', async (req, res) => {
 // SHARED HANDLERS
 // -------------------------------------------------------------
 async function handleTransferCompleted(data) {
-  const { reference, status, complete_status } = data;
-  const isSuccess = status === 'SUCCESSFUL' || complete_status === 'SUCCESSFUL';
-  if (!isSuccess && status !== 'FAILED' && complete_status !== 'FAILED') return;
+  if (!data?.id || !data?.reference || !process.env.FLUTTERWAVE_SECRET_KEY) {
+    throw new Error('Transfer verification unavailable');
+  }
 
-  logger.info(`Transfer webhook status for ${reference}: ${status} (success: ${isSuccess})`);
+  // Re-verify transfer status directly with Flutterwave API (never trust static verif-hash payload alone)
+  const verified = await axios.get(`https://api.flutterwave.com/v3/transfers/${encodeURIComponent(data.id)}`, {
+    headers: { Authorization: `Bearer ${process.env.FLUTTERWAVE_SECRET_KEY}` },
+    timeout: 15000
+  });
+  const transfer = verified.data?.data;
+  if (
+    verified.data?.status !== 'success' ||
+    !transfer ||
+    String(transfer.id) !== String(data.id) ||
+    transfer.reference !== data.reference ||
+    transfer.currency !== 'NGN'
+  ) {
+    throw new Error('Transfer verification failed');
+  }
+
+  const reference = transfer.reference;
+  const status = String(transfer.status || '').toUpperCase();
+  const completeMessage = transfer.complete_message || data.complete_status || 'Transfer failed';
+  const isSuccess = status === 'SUCCESSFUL';
+  if (!isSuccess && status !== 'FAILED') return;
+
+  logger.info(`Verified transfer webhook status for ${reference}: ${status} (success: ${isSuccess})`);
 
   if (isSuccess) {
     const { data: transaction, error } = await supabase
@@ -215,7 +241,7 @@ async function handleTransferCompleted(data) {
     p_tx_id: transaction.id,
     p_user_id: transaction.user_id,
     p_amount: parseFloat(transaction.amount),
-    p_reason: complete_status || 'Transfer failed'
+    p_reason: completeMessage
   });
 
   if (refundError) throw refundError;
@@ -230,6 +256,51 @@ async function handleTransferCompleted(data) {
   }).catch(err => logger.error('Webhook notification error:', err));
 }
 
+async function findVirtualAccountOwner(payment) {
+  const txRef = payment?.tx_ref ? String(payment.tx_ref) : null;
+  const flwRef = payment?.flw_ref ? String(payment.flw_ref) : null;
+
+  if (txRef) {
+    const { data: walletByRef } = await supabase
+      .from('wallets')
+      .select('user_id, virtual_account')
+      .eq('virtual_account->>reference', txRef)
+      .maybeSingle();
+    if (walletByRef?.user_id) return walletByRef.user_id;
+  }
+
+  if (flwRef) {
+    const { data: walletByFlw } = await supabase
+      .from('wallets')
+      .select('user_id, virtual_account')
+      .eq('virtual_account->>flwRef', flwRef)
+      .maybeSingle();
+    if (walletByFlw?.user_id) return walletByFlw.user_id;
+  }
+
+  const email = payment?.customer?.email ? String(payment.customer.email).trim().toLowerCase() : null;
+  const paymentType = String(payment?.payment_type || '').toLowerCase();
+  if (email && (paymentType === 'bank_transfer' || paymentType === 'banktransfer' || (txRef && txRef.startsWith('VA-')))) {
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', email)
+      .maybeSingle();
+    if (userRow?.id) {
+      const { data: userWallet } = await supabase
+        .from('wallets')
+        .select('user_id, virtual_account')
+        .eq('user_id', userRow.id)
+        .maybeSingle();
+      if (userWallet?.virtual_account?.accountNumber) {
+        return userWallet.user_id;
+      }
+    }
+  }
+
+  return null;
+}
+
 async function handleChargeCompleted(data, providerName = 'flutterwave') {
   if (!data?.id || !process.env.FLUTTERWAVE_SECRET_KEY) throw new Error('Payment verification unavailable');
   const verified = await axios.get(`https://api.flutterwave.com/v3/transactions/${encodeURIComponent(data.id)}/verify`, {
@@ -237,26 +308,73 @@ async function handleChargeCompleted(data, providerName = 'flutterwave') {
   });
   const payment = verified.data?.data;
   if (verified.data?.status !== 'success' || payment?.status !== 'successful' || payment.currency !== 'NGN'
-      || payment.tx_ref !== data.tx_ref || String(payment.id) !== String(data.id)) {
+      || String(payment.id) !== String(data.id)
+      || (data.tx_ref && payment.tx_ref && payment.tx_ref !== data.tx_ref)) {
     throw new Error('Payment verification failed');
   }
+
   const { tx_ref, amount, id } = payment;
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    throw new Error('Invalid payment amount');
+  }
+
+  let depositRef = tx_ref;
+  let userId = null;
+
+  // 1. Try matching an initialized wallet deposit (Card / USSD checkout)
   const { data: tx, error: lookupError } = await supabase.from('transactions').select('*')
     .eq('reference', tx_ref).maybeSingle();
   if (lookupError) throw lookupError;
-  if (!tx || tx.type !== 'deposit' || tx.direction !== 'credit' || tx.currency !== 'NGN'
-      || Number(tx.amount) !== Number(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0
-      || !['pending', 'processing', 'completed'].includes(tx.status)) {
-    throw new Error('Payment does not match an initialized wallet deposit');
+
+  if (tx) {
+    if (tx.type !== 'deposit' || tx.direction !== 'credit' || tx.currency !== 'NGN'
+        || Number(tx.amount) !== numericAmount
+        || !['pending', 'processing', 'completed'].includes(tx.status)) {
+      throw new Error('Payment does not match an initialized wallet deposit');
+    }
+    userId = tx.user_id;
+  } else {
+    // 2. Virtual Account bank transfer (no pre-initialized transaction row; unique ref per transfer)
+    userId = await findVirtualAccountOwner(payment);
+    if (!userId) {
+      throw new Error('Payment does not match an initialized wallet deposit or virtual account');
+    }
+
+    depositRef = `VA-DEP-${id}`;
+    const { data: existingVaTx } = await supabase
+      .from('transactions')
+      .select('id, status')
+      .eq('reference', depositRef)
+      .maybeSingle();
+
+    if (!existingVaTx) {
+      const { error: insertErr } = await supabase.from('transactions').insert({
+        reference: depositRef,
+        user_id: userId,
+        type: 'deposit',
+        category: 'wallet',
+        amount: numericAmount,
+        currency: 'NGN',
+        net_amount: numericAmount,
+        status: 'pending',
+        direction: 'credit',
+        payment_method: 'bank_transfer',
+        description: 'Bank transfer to dedicated virtual account',
+        provider: { name: providerName, reference: String(id), txRef: tx_ref, flwRef: payment.flw_ref || null }
+      });
+      if (insertErr && insertErr.code !== '23505') {
+        throw insertErr;
+      }
+    }
   }
-  const userId = tx.user_id;
 
   const { data: result, error } = await supabase.rpc('execute_wallet_deposit', {
     p_user_id: userId,
-    p_amount: parseFloat(amount),
-    p_ref: tx_ref,
+    p_amount: numericAmount,
+    p_ref: depositRef,
     p_provider_name: providerName,
-    p_provider_ref: String(id || tx_ref),
+    p_provider_ref: String(id || depositRef),
     p_auth_code: null
   });
 

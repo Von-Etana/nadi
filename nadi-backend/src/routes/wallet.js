@@ -175,10 +175,13 @@ router.get('/virtual-account', auth, async (req, res) => {
         if (saveError) throw saveError;
 
         if (!req.user.bvn_verified) {
-          await supabase.from('users')
-            .update({ bvn_verified: true, updated_at: new Date().toISOString() })
-            .eq('id', req.user.id)
-            .catch((err) => logger.warn('Failed to mark bvn_verified after virtual account creation:', err.message));
+          try {
+            await supabase.from('users')
+              .update({ bvn_verified: true, updated_at: new Date().toISOString() })
+              .eq('id', req.user.id);
+          } catch (err) {
+            logger.warn('Failed to mark bvn_verified after virtual account creation:', err.message);
+          }
         }
       }
       return created;
@@ -366,11 +369,14 @@ router.post('/fund', auth, [
       } catch (flwErr) {
         logger.error('Checkout initialization error:', flwErr.response?.data || flwErr.message);
         if (!process.env.FLUTTERWAVE_PUBLIC_KEY) {
-          await supabase
-            .from('transactions')
-            .update({ status: 'failed', updated_at: new Date().toISOString() })
-            .eq('id', transaction.id)
-            .catch(() => undefined);
+          try {
+            await supabase
+              .from('transactions')
+              .update({ status: 'failed', updated_at: new Date().toISOString() })
+              .eq('id', transaction.id);
+          } catch (_) {
+            // Ignore cleanup failure
+          }
           return res.status(503).json({
             success: false,
             message: 'Card & USSD checkout is temporarily unavailable. Please try bank transfer or try again shortly.'
@@ -502,6 +508,116 @@ router.post('/fund/verify', auth, [
       success: false,
       message: 'Could not verify payment status right now. Please refresh your balance shortly.'
     });
+  }
+});
+
+// @route   POST /api/v1/wallet/sync-deposits
+// @desc    Reconcile any uncredited successful transfers sent to the user's dedicated virtual account
+// @access  Private
+router.post('/sync-deposits', auth, async (req, res) => {
+  try {
+    if (!FLUTTERWAVE_SECRET || FLUTTERWAVE_SECRET.startsWith('your_')) {
+      return res.json({ success: true, creditedCount: 0, totalCredited: 0 });
+    }
+
+    const { data: wallet } = await supabase
+      .from('wallets')
+      .select('id, virtual_account')
+      .eq('user_id', req.user.id)
+      .maybeSingle();
+
+    const vaRef = wallet?.virtual_account?.reference;
+    if (!vaRef || wallet?.virtual_account?.provider !== 'flutterwave') {
+      return res.json({ success: true, creditedCount: 0, totalCredited: 0 });
+    }
+
+    const flwRes = await axios.get(`${FLUTTERWAVE_BASE_URL}/transactions`, {
+      params: { tx_ref: vaRef, status: 'successful', currency: 'NGN' },
+      headers: { Authorization: `Bearer ${FLUTTERWAVE_SECRET}` },
+      timeout: 15000
+    });
+
+    const items = Array.isArray(flwRes.data?.data) ? flwRes.data.data : [];
+    let creditedCount = 0;
+    let totalCredited = 0;
+
+    for (const payment of items) {
+      if (
+        payment?.status !== 'successful' ||
+        payment?.currency !== 'NGN' ||
+        payment?.tx_ref !== vaRef ||
+        !payment?.id
+      ) {
+        continue;
+      }
+
+      const amount = Number(payment.amount);
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+
+      const depositRef = `VA-DEP-${payment.id}`;
+      const { data: existing } = await supabase
+        .from('transactions')
+        .select('id, status')
+        .eq('reference', depositRef)
+        .maybeSingle();
+
+      if (existing?.status === 'completed') continue;
+
+      if (!existing) {
+        const { error: insertErr } = await supabase.from('transactions').insert({
+          reference: depositRef,
+          user_id: req.user.id,
+          type: 'deposit',
+          category: 'wallet',
+          amount,
+          currency: 'NGN',
+          net_amount: amount,
+          status: 'pending',
+          direction: 'credit',
+          payment_method: 'bank_transfer',
+          description: 'Bank transfer to dedicated virtual account',
+          provider: { name: 'flutterwave', reference: String(payment.id), txRef: vaRef, flwRef: payment.flw_ref || null }
+        });
+        if (insertErr && insertErr.code !== '23505') {
+          logger.warn('Sync virtual account deposit insert warning:', insertErr.message);
+          continue;
+        }
+      }
+
+      const { data: result, error: rpcErr } = await supabase.rpc('execute_wallet_deposit', {
+        p_user_id: req.user.id,
+        p_amount: amount,
+        p_ref: depositRef,
+        p_provider_name: 'flutterwave',
+        p_provider_ref: String(payment.id),
+        p_auth_code: null
+      });
+
+      if (!rpcErr && result?.success && !result.already_processed) {
+        creditedCount += 1;
+        totalCredited += amount;
+        await createNotification({
+          user: req.user.id,
+          type: 'transaction',
+          title: 'Wallet Funded',
+          message: `Your wallet has been credited with NGN ${amount.toLocaleString()}`,
+          relatedTo: { table: 'transactions', id: result.tx_id },
+          channels: { inApp: true, email: true, sms: false }
+        }).catch(() => undefined);
+      }
+    }
+
+    res.json({
+      success: true,
+      creditedCount,
+      totalCredited,
+      message: creditedCount > 0
+        ? `Credited ${creditedCount} bank transfer(s) totaling ₦${totalCredited.toLocaleString()}`
+        : 'All bank transfers are up to date.'
+    });
+  } catch (error) {
+    logger.warn('Sync virtual account deposits warning:', error.response?.data || error.message);
+    res.json({ success: true, creditedCount: 0, totalCredited: 0 });
   }
 });
 

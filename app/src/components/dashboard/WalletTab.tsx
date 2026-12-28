@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { 
   CreditCard, 
   Building2, 
@@ -10,7 +10,9 @@ import {
   Copy,
   ShieldCheck,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Search,
+  X
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -85,6 +87,27 @@ export const WalletTab = ({
   const [banks, setBanks] = useState<any[]>([]);
   const [banksLoading, setBanksLoading] = useState(false);
   const [banksError, setBanksError] = useState<string | null>(null);
+  const [bankSearch, setBankSearch] = useState('');
+  const [bankDropdownOpen, setBankDropdownOpen] = useState(false);
+  const bankPickerRef = useRef<HTMLDivElement>(null);
+
+  const filteredBanks = useMemo(() => {
+    const q = bankSearch.trim().toLowerCase();
+    if (!q) return banks.slice(0, 50);
+    return banks
+      .filter((bank) => String(bank.name || '').toLowerCase().includes(q))
+      .slice(0, 50);
+  }, [banks, bankSearch]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (bankPickerRef.current && !bankPickerRef.current.contains(event.target as Node)) {
+        setBankDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const paymentMethods = [
     { id: 'card', label: 'Debit Card', icon: CreditCard },
@@ -96,9 +119,16 @@ export const WalletTab = ({
   const [copiedVirtualAcc, setCopiedVirtualAcc] = useState(false);
 
   // Fetch balance, virtual accounts, and banks
-  const fetchWalletDetails = async () => {
+  const fetchWalletDetails = async (syncPendingTransfers = false) => {
     try {
       setLoading(true);
+      if (syncPendingTransfers) {
+        const syncRes = await walletApi.syncDeposits().catch(() => null);
+        const syncData = syncRes?.data;
+        if (syncData && syncData.creditedCount > 0) {
+          toast.success(syncData.message || `Credited ₦${Number(syncData.totalCredited || 0).toLocaleString()} from bank transfer!`);
+        }
+      }
       const res = await walletApi.getBalance();
       if (res.data && res.data.success) {
         setBalance(res.data.balance.naira.balance);
@@ -181,7 +211,7 @@ export const WalletTab = ({
   };
 
   useEffect(() => {
-    fetchWalletDetails();
+    fetchWalletDetails(true);
     void fetchVirtualAccount();
     loadBanks();
   }, [user, fetchVirtualAccount]);
@@ -386,6 +416,7 @@ export const WalletTab = ({
         setAccountNumber('');
         setAccountName('');
         setSelectedBank('');
+        setBankSearch('');
         fetchWalletDetails();
       } else {
         setWithdrawError(response.error || 'Withdrawal failed');
@@ -415,7 +446,7 @@ export const WalletTab = ({
       <div className="flex justify-between items-center">
         <h1 className="text-xl sm:text-2xl font-bold text-[#1a1a1a]">My Wallet</h1>
         <button 
-          onClick={fetchWalletDetails}
+          onClick={() => fetchWalletDetails(true)}
           disabled={loading}
           className="p-2 rounded-xl hover:bg-[#e2e2e2]/60 text-[#666] transition-colors"
           title="Refresh Balance"
@@ -673,10 +704,10 @@ export const WalletTab = ({
 
         {/* Right Column: Send & Withdraw */}
         <div className="space-y-5 sm:space-y-6 min-w-0">
-          {/* Send Money Section */}
+          {/* Transfer to Kerma Account Section */}
           <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
             <div>
-              <h3 className="text-lg font-bold text-[#1a1a1a]">Send Money (Transfer)</h3>
+              <h3 className="text-lg font-bold text-[#1a1a1a]">Transfer to Kerma Account</h3>
               <p className="text-xs text-[#999]">Transfer to another Kerma account instantly</p>
             </div>
 
@@ -744,7 +775,7 @@ export const WalletTab = ({
           </div>
 
           {/* Withdraw to Bank Section */}
-          <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
+          <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
             <div>
               <h3 className="text-lg font-bold text-[#1a1a1a]">Withdraw to Bank</h3>
               <p className="text-xs text-[#999]">Withdraw funds directly to your local bank account</p>
@@ -765,36 +796,100 @@ export const WalletTab = ({
             )}
 
             <form onSubmit={handleWithdraw} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#1a1a1a]">Select Bank</label>
-                  <select
-                    value={selectedBank}
-                    onChange={(e) => setSelectedBank(e.target.value)}
-                    className="w-full h-12 rounded-xl border border-[#e2e2e2] px-3 bg-white text-sm focus:outline-none focus:ring-1 focus:ring-[#ea580c] focus:border-[#ea580c]"
-                    required
-                    disabled={banksLoading || banks.length === 0}
-                  >
-                    <option value="">{banksLoading ? 'Loading banks...' : '-- Choose Bank --'}</option>
-                    {banks.map((bank) => (
-                      <option key={bank.code} value={bank.code}>{bank.name}</option>
-                    ))}
-                  </select>
-                  {banksError && <div className="flex items-center gap-2 text-xs text-red-700"><span>{banksError}</span><button type="button" className="underline" onClick={loadBanks}>Retry</button></div>}
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#1a1a1a]">Account Number</label>
+              <div className="space-y-1" ref={bankPickerRef}>
+                <label className="text-xs font-semibold text-[#1a1a1a]">Select Bank</label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#999] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <Input
                     type="text"
-                    maxLength={10}
-                    placeholder="10 Digits"
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value.replace(/[^0-9]/g, ''))}
-                    className="h-12 rounded-xl border-[#e2e2e2]"
+                    placeholder={banksLoading ? 'Loading banks...' : 'Search bank name (e.g., GTBank, Access, OPay)'}
+                    value={bankSearch}
+                    onFocus={() => setBankDropdownOpen(true)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBankSearch(val);
+                      setBankDropdownOpen(true);
+                      if (selectedBank) {
+                        setSelectedBank('');
+                        setAccountName('');
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setBankDropdownOpen(false);
+                    }}
+                    disabled={banksLoading || banks.length === 0}
+                    className="pl-10 pr-9 h-12 rounded-xl border-[#e2e2e2]"
+                    autoComplete="off"
                     required
                   />
+                  {bankSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBankSearch('');
+                        setSelectedBank('');
+                        setAccountName('');
+                        setBankDropdownOpen(true);
+                      }}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#999] hover:text-[#1a1a1a]"
+                      aria-label="Clear bank search"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  {bankDropdownOpen && !banksLoading && banks.length > 0 && (
+                    <div className="absolute z-30 mt-1.5 w-full max-h-56 overflow-y-auto rounded-xl border border-[#e2e2e2] bg-white shadow-lg">
+                      {filteredBanks.length > 0 ? (
+                        filteredBanks.map((bank) => {
+                          const isSelected = bank.code === selectedBank;
+                          return (
+                            <button
+                              key={bank.code}
+                              type="button"
+                              onClick={() => {
+                                setSelectedBank(bank.code);
+                                setBankSearch(bank.name);
+                                setBankDropdownOpen(false);
+                              }}
+                              className={`w-full text-left px-3.5 py-2.5 text-sm flex items-center justify-between transition-colors ${
+                                isSelected
+                                  ? 'bg-[#fff7ed] text-[#ea580c] font-semibold'
+                                  : 'text-[#1a1a1a] hover:bg-[#f7f7f7]'
+                              }`}
+                            >
+                              <span className="truncate">{bank.name}</span>
+                              {isSelected && <Check className="w-4 h-4 text-[#ea580c] flex-shrink-0" />}
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <div className="px-3.5 py-3 text-xs text-[#999]">
+                          No banks matching "{bankSearch}"
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+                {banksError && (
+                  <div className="flex items-center gap-2 text-xs text-red-700 pt-1">
+                    <span>{banksError}</span>
+                    <button type="button" className="underline" onClick={loadBanks}>Retry</button>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#1a1a1a]">Account Number</label>
+                <Input
+                  type="text"
+                  maxLength={10}
+                  placeholder="Enter 10-digit account number"
+                  value={accountNumber}
+                  onChange={(e) => setAccountNumber(e.target.value.replace(/[^0-9]/g, ''))}
+                  className="h-12 rounded-xl border-[#e2e2e2]"
+                  required
+                />
               </div>
 
               {/* Resolved Name Preview */}
