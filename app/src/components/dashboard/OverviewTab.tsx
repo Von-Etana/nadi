@@ -66,7 +66,7 @@ export const OverviewTab = ({
         const p = priceRes?.data?.prices;
         if (p && typeof p === 'object') {
           const parsed: Record<string, number> = {};
-          for (const sym of ['btc', 'eth', 'usdt']) {
+          for (const sym of ['btc', 'eth', 'usdt', 'usdc', 'sol', 'bnb']) {
             const val = Number(p[sym.toUpperCase()]?.ngn);
             if (Number.isFinite(val) && val > 0) parsed[sym] = val;
           }
@@ -120,6 +120,9 @@ export const OverviewTab = ({
     { symbol: 'BTC', key: 'btc', balance: getCoinBalance('btc'), decimals: 4 },
     { symbol: 'ETH', key: 'eth', balance: getCoinBalance('eth'), decimals: 4 },
     { symbol: 'USDT', key: 'usdt', balance: getCoinBalance('usdt'), decimals: 2 },
+    { symbol: 'USDC', key: 'usdc', balance: getCoinBalance('usdc'), decimals: 2 },
+    { symbol: 'SOL', key: 'sol', balance: getCoinBalance('sol'), decimals: 3 },
+    { symbol: 'BNB', key: 'bnb', balance: getCoinBalance('bnb'), decimals: 3 },
   ];
 
   const hasLiveCryptoPrices = Object.keys(cryptoPrices).length > 0;

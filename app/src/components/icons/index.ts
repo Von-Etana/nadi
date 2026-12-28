@@ -1,6 +1,9 @@
 export { default as BitcoinIcon } from './bitcoin';
 export { default as EthereumIcon } from './ethereum';
 export { default as TetherIcon } from './tether';
+export { default as UsdcIcon } from './usdc';
+export { default as SolanaIcon } from './solana';
+export { default as BnbIcon } from './bnb';
 export { default as AmazonIcon } from './amazon';
 export { default as AppleIcon } from './apple';
 export { default as GooglePlayIcon } from './google-play';

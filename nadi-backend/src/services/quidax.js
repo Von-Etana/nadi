@@ -1,7 +1,7 @@
 const axios = require('axios');
 const supabase = require('../utils/supabase');
 const logger = require('../utils/logger');
-const { normalizeNetworkId, resolveNetwork } = require('../utils/cryptoNetworks');
+const { SUPPORTED_CRYPTO_SYMBOLS, normalizeNetworkId, resolveNetwork } = require('../utils/cryptoNetworks');
 
 class QuidaxService {
   constructor() {
@@ -28,8 +28,8 @@ class QuidaxService {
 
   async getExecutableRates() {
     this.ensureConfigured();
-    const symbols = ['btc', 'eth', 'usdt'];
-    const books = await Promise.all(symbols.map(symbol => this.client.get(`/markets/${symbol}ngn/order_book`, {
+    const symbols = SUPPORTED_CRYPTO_SYMBOLS;
+    const books = await Promise.allSettled(symbols.map(symbol => this.client.get(`/markets/${symbol}ngn/order_book`, {
       params: { ask_limit: 20, bids_limit: 20 }
     })));
     const isActiveLevel = (entry) => {
@@ -39,8 +39,11 @@ class QuidaxService {
       const openState = !state || ['WAIT', 'NEW', 'NEW_', 'OPEN', 'PARTIAL'].includes(state);
       return openState && Number.isFinite(price) && price > 0 && Number.isFinite(volume) && volume > 0;
     };
-    const parsedEntries = books.map((response, index) => {
-      const book = this.normalizeApiData(response);
+    const parsedEntries = books.map((settled, index) => {
+      if (settled.status !== 'fulfilled') {
+        return [symbols[index], { ask: NaN, bid: NaN, askDepth: 0, bidDepth: 0 }];
+      }
+      const book = this.normalizeApiData(settled.value);
       const asks = (Array.isArray(book?.asks) ? book.asks : [])
         .filter(isActiveLevel)
         .sort((a, b) => Number(a?.price ?? a?.[0]) - Number(b?.price ?? b?.[0]));
@@ -312,34 +315,40 @@ class QuidaxService {
    * Fetch live currency conversion rates for NGN/USD & 24h change
    */
   async getCoinGeckoRates() {
+    const cgMap = {
+      btc: 'bitcoin',
+      eth: 'ethereum',
+      usdt: 'tether',
+      usdc: 'usd-coin',
+      sol: 'solana',
+      bnb: 'binancecoin'
+    };
     const res = await axios.get('https://api.coingecko.com/api/v3/simple/price', {
       params: {
-        ids: 'bitcoin,ethereum,tether',
+        ids: Object.values(cgMap).join(','),
         vs_currencies: 'ngn,usd',
         include_24hr_change: 'true'
       },
       timeout: 10000
     });
     const d = res.data || {};
-    const rates = {
-      btc: Number(d.bitcoin?.ngn),
-      eth: Number(d.ethereum?.ngn),
-      usdt: Number(d.tether?.ngn),
-      meta: {
-        btc: { usd: Number(d.bitcoin?.usd) || null, change24h: Number.isFinite(Number(d.bitcoin?.ngn_24h_change)) ? Number(Number(d.bitcoin.ngn_24h_change).toFixed(2)) : null },
-        eth: { usd: Number(d.ethereum?.usd) || null, change24h: Number.isFinite(Number(d.ethereum?.ngn_24h_change)) ? Number(Number(d.ethereum.ngn_24h_change).toFixed(2)) : null },
-        usdt: { usd: Number(d.tether?.usd) || null, change24h: Number.isFinite(Number(d.tether?.ngn_24h_change)) ? Number(Number(d.tether.ngn_24h_change).toFixed(2)) : null }
-      },
-      source: 'coingecko'
-    };
-    if (![rates.btc, rates.eth, rates.usdt].every(r => Number.isFinite(r) && r > 0)) {
+    const rates = { meta: {}, source: 'coingecko' };
+    for (const [sym, cgId] of Object.entries(cgMap)) {
+      rates[sym] = Number(d[cgId]?.ngn);
+      const changeVal = Number(d[cgId]?.ngn_24h_change);
+      rates.meta[sym] = {
+        usd: Number(d[cgId]?.usd) || null,
+        change24h: Number.isFinite(changeVal) ? Number(changeVal.toFixed(2)) : null
+      };
+    }
+    if (!SUPPORTED_CRYPTO_SYMBOLS.every(sym => Number.isFinite(rates[sym]) && rates[sym] > 0)) {
       throw new Error('CoinGecko returned incomplete market rates');
     }
     return rates;
   }
 
   /**
-   * Fetch live currency conversion rates for NGN trading pairs (Quidax primary, CoinGecko fallback)
+   * Fetch live currency conversion rates for NGN trading pairs (Quidax primary, CoinGecko fallback/supplement)
    */
   async getLiveRates() {
     let quidaxRates = null;
@@ -362,19 +371,25 @@ class QuidaxService {
           return null;
         };
 
-        const rates = {
-          btc: getLast('btcngn'),
-          eth: getLast('ethngn'),
-          usdt: getLast('usdtngn'),
-          meta: {
-            btc: { usd: null, change24h: getChange('btcngn') },
-            eth: { usd: null, change24h: getChange('ethngn') },
-            usdt: { usd: null, change24h: getChange('usdtngn') }
-          },
-          source: 'quidax'
-        };
+        const usdtNgn = getLast('usdtngn');
+        const rates = { meta: {}, source: 'quidax' };
+        for (const sym of SUPPORTED_CRYPTO_SYMBOLS) {
+          let ngnVal = getLast(`${sym}ngn`);
+          let change = getChange(`${sym}ngn`);
+          if ((!Number.isFinite(ngnVal) || ngnVal <= 0) && Number.isFinite(usdtNgn) && usdtNgn > 0) {
+            const usdtVal = getLast(`${sym}usdt`);
+            if (Number.isFinite(usdtVal) && usdtVal > 0) {
+              ngnVal = usdtVal * usdtNgn;
+              change = change ?? getChange(`${sym}usdt`);
+            } else if (sym === 'usdc') {
+              ngnVal = usdtNgn;
+            }
+          }
+          rates[sym] = ngnVal;
+          rates.meta[sym] = { usd: null, change24h: change };
+        }
 
-        if ([rates.btc, rates.eth, rates.usdt].every(rate => Number.isFinite(rate) && rate > 0)) {
+        if (['btc', 'eth', 'usdt'].every(sym => Number.isFinite(rates[sym]) && rates[sym] > 0)) {
           quidaxRates = rates;
         }
       } catch (err) {
@@ -385,7 +400,11 @@ class QuidaxService {
     try {
       const cgRates = await this.getCoinGeckoRates();
       if (quidaxRates) {
-        for (const sym of ['btc', 'eth', 'usdt']) {
+        for (const sym of SUPPORTED_CRYPTO_SYMBOLS) {
+          if (!Number.isFinite(quidaxRates[sym]) || quidaxRates[sym] <= 0) {
+            quidaxRates[sym] = cgRates[sym];
+          }
+          quidaxRates.meta[sym] = quidaxRates.meta[sym] || { usd: null, change24h: null };
           quidaxRates.meta[sym].usd = cgRates.meta[sym].usd;
           if (quidaxRates.meta[sym].change24h === null) {
             quidaxRates.meta[sym].change24h = cgRates.meta[sym].change24h;
@@ -395,7 +414,9 @@ class QuidaxService {
       }
       return cgRates;
     } catch (cgErr) {
-      if (quidaxRates) return quidaxRates;
+      if (quidaxRates && SUPPORTED_CRYPTO_SYMBOLS.every(sym => Number.isFinite(quidaxRates[sym]) && quidaxRates[sym] > 0)) {
+        return quidaxRates;
+      }
       logger.error(`All crypto rate providers failed: ${cgErr.message}`);
       throw new Error('Failed to retrieve live crypto rates');
     }

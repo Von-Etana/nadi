@@ -6,7 +6,7 @@ const axios = require('axios');
 const supabase = require('../utils/supabase');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
-const { resolveNetwork } = require('../utils/cryptoNetworks');
+const { SUPPORTED_CRYPTO_SYMBOLS, resolveNetwork } = require('../utils/cryptoNetworks');
 
 const FLUTTERWAVE_WEBHOOK_SECRET = process.env.FLUTTERWAVE_WEBHOOK_SECRET;
 const QUIDAX_WEBHOOK_SECRET = process.env.QUIDAX_WEBHOOK_SECRET;
@@ -106,7 +106,7 @@ router.post('/quidax', async (req, res) => {
       const amount = Number(data.amount);
       const providerUserId = data.user?.id;
       const depositId = data.id;
-      if (!['btc', 'eth', 'usdt'].includes(symbol) || !Number.isFinite(amount) || amount <= 0 || !providerUserId || !depositId) {
+      if (!SUPPORTED_CRYPTO_SYMBOLS.includes(symbol) || !Number.isFinite(amount) || amount <= 0 || !providerUserId || !depositId) {
         return res.status(400).json({ message: 'Invalid deposit event' });
       }
       const { data: result, error } = await supabase.rpc('process_crypto_deposit', {
@@ -118,7 +118,7 @@ router.post('/quidax', async (req, res) => {
       const symbol = String(data.currency || '').toLowerCase();
       const providerUserId = data.user?.id || data.user_id;
       const generatedAddress = data.address || data.fund_uid || null;
-      if (['btc', 'eth', 'usdt'].includes(symbol) && providerUserId && generatedAddress) {
+      if (SUPPORTED_CRYPTO_SYMBOLS.includes(symbol) && providerUserId && generatedAddress) {
         const { data: targetUser } = await supabase
           .from('users')
           .select('id, preferences')

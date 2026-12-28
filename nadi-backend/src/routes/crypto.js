@@ -11,6 +11,7 @@ const { createNotification } = require('../services/notification');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
 const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
 const {
+  SUPPORTED_CRYPTO_SYMBOLS,
   CRYPTO_NETWORKS,
   getSupportedNetworks,
   resolveNetwork,
@@ -55,7 +56,7 @@ router.get('/address-book', auth, async (req, res) => {
 // @access  Private
 router.post('/address-book', auth, [
   body('label').trim().isLength({ min: 2, max: 60 }).withMessage('Label must be 2–60 characters'),
-  body('crypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported cryptocurrency'),
+  body('crypto').isIn(SUPPORTED_CRYPTO_SYMBOLS).withMessage('Unsupported cryptocurrency'),
   body('network').trim().notEmpty().withMessage('Network is required'),
   body('address').trim().notEmpty().withMessage('Wallet address is required')
 ], async (req, res) => {
@@ -169,7 +170,7 @@ const MAX_CRYPTO_TRADE_NGN = Number(process.env.MAX_CRYPTO_TRADE_NGN) || 5000000
 
 async function getTradeRates() {
   const rates = await quidaxService.getExecutableRates();
-  if (!['btc', 'eth', 'usdt'].every(symbol => Number.isFinite(rates[symbol]?.ask) && rates[symbol].ask > 0 && Number.isFinite(rates[symbol]?.bid) && rates[symbol].bid > 0)) {
+  if (!SUPPORTED_CRYPTO_SYMBOLS.every(symbol => Number.isFinite(rates[symbol]?.ask) && rates[symbol].ask > 0 && Number.isFinite(rates[symbol]?.bid) && rates[symbol].bid > 0)) {
     throw new Error('Executable provider prices unavailable');
   }
   return rates;
@@ -191,11 +192,14 @@ router.get('/assets', auth, async (req, res) => {
     const dbBalances = wallet?.crypto_balances || [];
     const lockedBalances = wallet?.locked_crypto_balances || [];
     
-    // Supported Nadi assets
+    // Supported Kerma assets
     const supportedAssets = [
       { symbol: 'btc', name: 'Bitcoin', icon: '₿', decimals: 8 },
       { symbol: 'eth', name: 'Ethereum', icon: 'Ξ', decimals: 18 },
       { symbol: 'usdt', name: 'Tether', icon: '₮', decimals: 6 },
+      { symbol: 'usdc', name: 'USD Coin', icon: '$', decimals: 6 },
+      { symbol: 'sol', name: 'Solana', icon: '◎', decimals: 9 },
+      { symbol: 'bnb', name: 'BNB', icon: '◆', decimals: 18 },
     ];
 
     // Merge database balances into assets
@@ -230,7 +234,7 @@ router.get('/prices', auth, async (req, res) => {
     }
 
     const { baseRates, meta, sources, lastUpdated } = await getResolvedMarketRates(cryptoSettings);
-    const prices = Object.fromEntries(['btc', 'eth', 'usdt'].map(symbol => {
+    const prices = Object.fromEntries(SUPPORTED_CRYPTO_SYMBOLS.map(symbol => {
       const base = baseRates[symbol];
       return [symbol.toUpperCase(), {
         ngn: base,
@@ -264,7 +268,7 @@ router.get('/wallet/:asset', auth, async (req, res) => {
     const requestedNetwork = req.query.network ? String(req.query.network).trim() : null;
     const symbol = asset.toLowerCase();
     
-    if (!['btc', 'eth', 'usdt'].includes(symbol)) {
+    if (!SUPPORTED_CRYPTO_SYMBOLS.includes(symbol)) {
       return res.status(400).json({ success: false, message: 'Unsupported cryptocurrency' });
     }
 
@@ -421,7 +425,7 @@ router.get('/wallet/:asset', auth, async (req, res) => {
 // @desc    Buy crypto (Naira to Crypto conversion)
 // @access  Private
 router.post('/buy', auth, [
-  body('crypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported cryptocurrency'),
+  body('crypto').isIn(SUPPORTED_CRYPTO_SYMBOLS).withMessage('Unsupported cryptocurrency'),
   body('amount').isFloat({ min: 100 }).withMessage('Minimum purchase amount is ₦100'),
   body('paymentMethod').notEmpty()
 ], async (req, res) => {
@@ -507,7 +511,7 @@ router.post('/buy', auth, [
 // @desc    Sell crypto (Crypto to Naira conversion)
 // @access  Private
 router.post('/sell', auth, [
-  body('crypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported cryptocurrency'),
+  body('crypto').isIn(SUPPORTED_CRYPTO_SYMBOLS).withMessage('Unsupported cryptocurrency'),
   body('amount').isFloat({ min: 0.000001 }).withMessage('Invalid crypto quantity'),
   body('destination').notEmpty()
 ], async (req, res) => {
@@ -592,8 +596,8 @@ router.post('/sell', auth, [
 // @desc    Swap crypto (Crypto A to Crypto B)
 // @access  Private
 router.post('/swap', auth, [
-  body('fromCrypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported from cryptocurrency'),
-  body('toCrypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported to cryptocurrency'),
+  body('fromCrypto').isIn(SUPPORTED_CRYPTO_SYMBOLS).withMessage('Unsupported from cryptocurrency'),
+  body('toCrypto').isIn(SUPPORTED_CRYPTO_SYMBOLS).withMessage('Unsupported to cryptocurrency'),
   body('amount').isFloat({ min: 0.000001 }).withMessage('Invalid swap quantity')
 ], async (req, res) => {
   try {
@@ -680,7 +684,7 @@ router.post('/swap', auth, [
 // @desc    Withdraw crypto to external wallet
 // @access  Private
 router.post('/withdraw', auth, [
-  body('crypto').isIn(['btc', 'eth', 'usdt']).withMessage('Unsupported cryptocurrency'),
+  body('crypto').isIn(SUPPORTED_CRYPTO_SYMBOLS).withMessage('Unsupported cryptocurrency'),
   body('amount').isFloat({ min: 0.00001 }).withMessage('Invalid amount'),
   body('address').notEmpty().withMessage('Recipient address is required')
 ], async (req, res) => {

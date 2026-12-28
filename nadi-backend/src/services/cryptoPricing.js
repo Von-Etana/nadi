@@ -1,6 +1,7 @@
 const supabase = require('../utils/supabase');
 const logger = require('../utils/logger');
 const quidaxService = require('./quidax');
+const { SUPPORTED_CRYPTO_SYMBOLS } = require('../utils/cryptoNetworks');
 
 let priceCache = null;
 let priceCacheExpiry = 0;
@@ -26,7 +27,7 @@ async function getCryptoSettings() {
 
 async function getResolvedMarketRates(cryptoSettings = {}) {
   const customPrices = cryptoSettings.customPrices || {};
-  const allCustomValid = ['btc', 'eth', 'usdt'].every((sym) => {
+  const allCustomValid = SUPPORTED_CRYPTO_SYMBOLS.every((sym) => {
     const val = Number(customPrices[sym]);
     return Number.isFinite(val) && val > 0;
   });
@@ -47,7 +48,7 @@ async function getResolvedMarketRates(cryptoSettings = {}) {
   const meta = {};
   const sources = {};
 
-  for (const symbol of ['btc', 'eth', 'usdt']) {
+  for (const symbol of SUPPORTED_CRYPTO_SYMBOLS) {
     const override = Number(customPrices[symbol]);
     const hasOverride = Number.isFinite(override) && override > 0;
     const marketRate = Number(priceCache?.[symbol]);

@@ -115,7 +115,10 @@ describe('Notification, Crypto, Auth KYC/Email, and Admin Enhancements', () => {
       data: {
         bitcoin: { ngn: 150000000, usd: 95000, ngn_24h_change: 2.345 },
         ethereum: { ngn: 5000000, usd: 3200, ngn_24h_change: -1.1 },
-        tether: { ngn: 1650, usd: 1, ngn_24h_change: 0.05 }
+        tether: { ngn: 1650, usd: 1, ngn_24h_change: 0.05 },
+        'usd-coin': { ngn: 1650, usd: 1, ngn_24h_change: 0.01 },
+        solana: { ngn: 310000, usd: 190, ngn_24h_change: 4.2 },
+        binancecoin: { ngn: 1050000, usd: 640, ngn_24h_change: 1.5 }
       }
     });
 

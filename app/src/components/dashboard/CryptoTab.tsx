@@ -9,21 +9,39 @@ import {
   Bookmark,
   Check,
   ExternalLink,
+  QrCode,
   ShieldCheck,
   Trash2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
 import { cryptoApi } from '@/services/api';
-import { BitcoinIcon, EthereumIcon, TetherIcon } from '@/components/icons';
+import {
+  BitcoinIcon,
+  EthereumIcon,
+  TetherIcon,
+  UsdcIcon,
+  SolanaIcon,
+  BnbIcon
+} from '@/components/icons';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 import { CryptoDepositPanel } from '@/components/dashboard/CryptoDepositPanel';
+import { CryptoQrScannerModal } from '@/components/dashboard/CryptoQrScannerModal';
 import {
+  SUPPORTED_CRYPTO_COINS,
   findNetworkOption,
   getDefaultNetwork,
   getExplorerLink,
   getNetworksForCoin,
+  parseScannedCryptoQr,
   validateCryptoAddressClient
 } from '@/utils/cryptoNetworks';
 import { toast } from 'sonner';
@@ -39,6 +57,14 @@ const getCryptoSvgIcon = (symbol: string, className = "w-8 h-8") => {
     case 'usdt':
     case 'tether':
       return <TetherIcon className={className} />;
+    case 'usdc':
+    case 'usd coin':
+      return <UsdcIcon className={className} />;
+    case 'sol':
+    case 'solana':
+      return <SolanaIcon className={className} />;
+    case 'bnb':
+      return <BnbIcon className={className} />;
     default:
       return null;
   }
@@ -64,7 +90,8 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [priceChanges, setPriceChanges] = useState<Record<string, number | null>>({});
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [cryptoHistory, setCryptoHistory] = useState<any[]>([]);
-  const hasPrices = ['btc','eth','usdt'].every(symbol => Number.isFinite(prices[symbol]) && prices[symbol]>0);
+  const coinIds = useMemo(() => SUPPORTED_CRYPTO_COINS.map((c) => c.id), []);
+  const hasPrices = coinIds.every(symbol => Number.isFinite(prices[symbol]) && prices[symbol] > 0);
 
   // Form states
   const [selectedCoin, setSelectedCoin] = useState('btc');
@@ -73,6 +100,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [withdrawNetwork, setWithdrawNetwork] = useState(() => getDefaultNetwork('btc').id);
   const [withdrawAddress, setWithdrawAddress] = useState('');
   const [withdrawNetworkConfirmed, setWithdrawNetworkConfirmed] = useState(false);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [savedAddresses, setSavedAddresses] = useState<Array<{
     id: string;
     label: string;
@@ -100,11 +128,18 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
     [savedAddresses, selectedCoin]
   );
 
-  const cryptos = [
-    { id: 'btc', name: 'Bitcoin', symbol: 'BTC', price: prices.btc, change: priceChanges.btc, balance: assets.find(a => a.symbol === 'btc')?.balance ?? initialCryptoBalance, lockedBalance: assets.find(a => a.symbol === 'btc')?.lockedBalance || 0 },
-    { id: 'eth', name: 'Ethereum', symbol: 'ETH', price: prices.eth, change: priceChanges.eth, balance: assets.find(a => a.symbol === 'eth')?.balance || 0, lockedBalance: assets.find(a => a.symbol === 'eth')?.lockedBalance || 0 },
-    { id: 'usdt', name: 'Tether', symbol: 'USDT', price: prices.usdt, change: priceChanges.usdt, balance: assets.find(a => a.symbol === 'usdt')?.balance || 0, lockedBalance: assets.find(a => a.symbol === 'usdt')?.lockedBalance || 0 },
-  ];
+  const cryptos = SUPPORTED_CRYPTO_COINS.map((coin) => {
+    const assetMatch = assets.find((a) => a.symbol?.toLowerCase() === coin.id);
+    return {
+      id: coin.id,
+      name: coin.name,
+      symbol: coin.symbol,
+      price: prices[coin.id],
+      change: priceChanges[coin.id],
+      balance: coin.id === 'btc' ? (assetMatch?.balance ?? initialCryptoBalance) : (assetMatch?.balance || 0),
+      lockedBalance: assetMatch?.lockedBalance || 0
+    };
+  });
 
   const fetchCryptoData = async () => {
     try {
@@ -115,14 +150,14 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       const priceRes = await cryptoApi.getPrices();
       if (!priceRes.data?.success || !priceRes.data.prices) throw new Error(priceRes.error || 'Live prices unavailable');
       const p = priceRes.data.prices;
-      const values = Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, Number(p[symbol.toUpperCase()]?.ngn)]));
-      if (!Object.values(values).every(value => Number.isFinite(value) && value>0)) throw new Error('Live prices unavailable');
+      const values = Object.fromEntries(coinIds.map(symbol => [symbol, Number(p[symbol.toUpperCase()]?.ngn)]));
+      if (!Object.values(values).every(value => Number.isFinite(value) && value > 0)) throw new Error('Live prices unavailable');
       setPrices(values);
-      setBuyPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, Number(p[symbol.toUpperCase()].buyPrice)])));
-      setSellPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, Number(p[symbol.toUpperCase()].sellPrice)])));
-      setUsdPrices(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].usd ?? null])));
-      setPriceSources(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].source])));
-      setPriceChanges(Object.fromEntries(['btc','eth','usdt'].map(symbol => [symbol, p[symbol.toUpperCase()].change24h ?? null])));
+      setBuyPrices(Object.fromEntries(coinIds.map(symbol => [symbol, Number(p[symbol.toUpperCase()].buyPrice)])));
+      setSellPrices(Object.fromEntries(coinIds.map(symbol => [symbol, Number(p[symbol.toUpperCase()].sellPrice)])));
+      setUsdPrices(Object.fromEntries(coinIds.map(symbol => [symbol, p[symbol.toUpperCase()].usd ?? null])));
+      setPriceSources(Object.fromEntries(coinIds.map(symbol => [symbol, p[symbol.toUpperCase()].source])));
+      setPriceChanges(Object.fromEntries(coinIds.map(symbol => [symbol, p[symbol.toUpperCase()].change24h ?? null])));
       setLastUpdated(priceRes.data.lastUpdated || new Date().toISOString());
 
       // Fetch assets & recent crypto transactions
@@ -216,10 +251,27 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   // Prevent swap from targeting the same coin when source coin changes
   useEffect(() => {
     if (selectedCoin === swapToCoin) {
-      const alt = ['btc', 'eth', 'usdt'].find((c) => c !== selectedCoin);
+      const alt = coinIds.find((c) => c !== selectedCoin);
       if (alt) setSwapToCoin(alt);
     }
-  }, [selectedCoin, swapToCoin]);
+  }, [selectedCoin, swapToCoin, coinIds]);
+
+  const handleQrDetected = (rawValue: string) => {
+    const parsed = parseScannedCryptoQr(rawValue);
+    if (parsed.address) {
+      setWithdrawAddress(parsed.address);
+      if (parsed.detectedNetwork) {
+        const matchForCurrent = findNetworkOption(selectedCoin, parsed.detectedNetwork);
+        if (matchForCurrent) {
+          setWithdrawNetwork(matchForCurrent.id);
+        }
+      }
+      if (parsed.amount && !Number.isNaN(parseFloat(parsed.amount))) {
+        setTradeAmount(parsed.amount);
+      }
+      toast.success('Wallet address scanned from QR code!');
+    }
+  };
 
   const {
     pinModalOpen,
@@ -472,53 +524,57 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           )}
 
           <form onSubmit={handleTradeSubmit} className="space-y-4">
-            {/* Cryptocurrency Selection */}
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-[#1a1a1a]">Select Coin</label>
-              <div className="grid grid-cols-3 gap-2">
-                {cryptos.map((coin) => (
-                  <button
-                    key={coin.id}
-                    type="button"
-                    onClick={() => setSelectedCoin(coin.id)}
-                    className={`p-3 border rounded-xl transition-all text-center flex flex-col items-center justify-center ${
-                      selectedCoin === coin.id
-                        ? 'border-[#ea580c] bg-[#ea580c]/5 shadow-sm'
-                        : 'border-[#e2e2e2] hover:border-[#ea580c] bg-white'
-                    }`}
-                  >
-                    <div className="mb-1">{getCryptoSvgIcon(coin.symbol, "w-6 h-6")}</div>
-                    <p className="font-extrabold text-sm text-[#1a1a1a]">{coin.symbol}</p>
-                    <p className="text-[10px] text-[#999] truncate">{coin.name}</p>
-                  </button>
-                ))}
-              </div>
+            {/* Cryptocurrency Selection (Clean Dropdown) */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[#1a1a1a]">
+                {activeAction === 'swap' ? 'Swap From' : 'Select Cryptocurrency'}
+              </label>
+              <Select value={selectedCoin} onValueChange={(val) => setSelectedCoin(val)}>
+                <SelectTrigger className="w-full h-12 rounded-xl border-[#e2e2e2] bg-[#fafafa] hover:border-[#ea580c] text-sm font-semibold">
+                  <SelectValue placeholder="Choose cryptocurrency" />
+                </SelectTrigger>
+                <SelectContent position="popper" className="rounded-xl">
+                  {cryptos.map((coin) => (
+                    <SelectItem key={coin.id} value={coin.id} className="py-2.5 cursor-pointer">
+                      <span className="inline-flex items-center gap-2.5">
+                        {getCryptoSvgIcon(coin.symbol, 'w-5 h-5 shrink-0')}
+                        <span className="font-bold text-[#1a1a1a]">{coin.symbol}</span>
+                        <span className="text-xs text-muted-foreground">{coin.name}</span>
+                        <span className="text-[11px] font-medium text-[#777] ml-1">
+                          ({coin.balance.toFixed(4)} avail.)
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            {/* If SWAP, select destination coin */}
+            {/* If SWAP, select destination coin (Clean Dropdown) */}
             {activeAction === 'swap' && (
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[#1a1a1a]">Swap To</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {cryptos.map((coin) => (
-                    <button
-                      key={coin.id}
-                      type="button"
-                      disabled={selectedCoin === coin.id}
-                      onClick={() => setSwapToCoin(coin.id)}
-                      className={`p-3 border rounded-xl transition-all text-center flex flex-col items-center justify-center ${
-                        selectedCoin === coin.id ? 'opacity-40 cursor-not-allowed border-[#e2e2e2]' :
-                        swapToCoin === coin.id
-                          ? 'border-[#ea580c] bg-[#ea580c]/5 shadow-sm'
-                          : 'border-[#e2e2e2] hover:border-[#ea580c] bg-white'
-                      }`}
-                    >
-                      <div className="mb-1">{getCryptoSvgIcon(coin.symbol, "w-6 h-6")}</div>
-                      <p className="font-extrabold text-sm text-[#1a1a1a]">{coin.symbol}</p>
-                      <p className="text-[10px] text-[#999] truncate">{coin.name}</p>
-                    </button>
-                  ))}
-                </div>
+                <Select value={swapToCoin} onValueChange={(val) => setSwapToCoin(val)}>
+                  <SelectTrigger className="w-full h-12 rounded-xl border-[#e2e2e2] bg-[#fafafa] hover:border-[#ea580c] text-sm font-semibold">
+                    <SelectValue placeholder="Select destination coin" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="rounded-xl">
+                    {cryptos.map((coin) => (
+                      <SelectItem
+                        key={coin.id}
+                        value={coin.id}
+                        disabled={selectedCoin === coin.id}
+                        className="py-2.5 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          {getCryptoSvgIcon(coin.symbol, 'w-5 h-5 shrink-0')}
+                          <span className="font-bold text-[#1a1a1a]">{coin.symbol}</span>
+                          <span className="text-xs text-muted-foreground">{coin.name}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
 
@@ -611,22 +667,34 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                   </div>
                 </div>
 
-                {/* Recipient Address Input + Live Format/Mismatch Guard */}
+                {/* Recipient Address Input + QR Scanner + Live Format/Mismatch Guard */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <label className="text-xs font-semibold text-[#1a1a1a]">Withdrawal Address</label>
-                    {activeWithdrawNet && (
-                      <span className="text-[10px] text-[#777]">{activeWithdrawNet.addressPrefixHint}</span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {activeWithdrawNet && (
+                        <span className="text-[10px] text-[#777]">{activeWithdrawNet.addressPrefixHint}</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setQrScannerOpen(true)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#ea580c] text-[10px] font-bold transition-colors"
+                      >
+                        <QrCode className="w-3 h-3" />
+                        Scan QR
+                      </button>
+                    </div>
                   </div>
                   <Input
                     type="text"
                     placeholder={
                       activeWithdrawNet?.id === 'trc20'
                         ? 'Paste Tron (TRC20) address starting with T...'
-                        : activeWithdrawNet?.isEvm
-                          ? `Paste ${activeWithdrawNet.shortLabel} address starting with 0x...`
-                          : 'Paste Bitcoin address (bc1..., 1..., or 3...)'
+                        : activeWithdrawNet?.id === 'sol'
+                          ? 'Paste Solana address (32–44 Base58 chars)...'
+                          : activeWithdrawNet?.isEvm
+                            ? `Paste ${activeWithdrawNet.shortLabel} address starting with 0x...`
+                            : 'Paste Bitcoin address (bc1..., 1..., or 3...)'
                     }
                     value={withdrawAddress}
                     onChange={(e) => setWithdrawAddress(e.target.value)}
@@ -958,6 +1026,12 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
         onSuccess={handlePinSuccess}
         title={pinModalTitle}
         description={pinModalDescription}
+      />
+
+      <CryptoQrScannerModal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        onDetected={handleQrDetected}
       />
     </div>
   );

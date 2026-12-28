@@ -11,7 +11,23 @@ import {
 } from 'lucide-react';
 import { cryptoApi } from '@/services/api';
 import {
+  BitcoinIcon,
+  EthereumIcon,
+  TetherIcon,
+  UsdcIcon,
+  SolanaIcon,
+  BnbIcon
+} from '@/components/icons';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
+import {
   type CryptoSymbol,
+  SUPPORTED_CRYPTO_COINS,
   findNetworkOption,
   getDefaultNetwork,
   getNetworksForCoin,
@@ -25,11 +41,22 @@ interface CryptoDepositPanelProps {
   onCoinChange?: (coin: CryptoSymbol) => void;
 }
 
-const COIN_META: Array<{ id: CryptoSymbol; symbol: string; name: string }> = [
-  { id: 'usdt', symbol: 'USDT', name: 'Tether' },
-  { id: 'btc', symbol: 'BTC', name: 'Bitcoin' },
-  { id: 'eth', symbol: 'ETH', name: 'Ethereum' }
-];
+const renderCoinIcon = (symbol: CryptoSymbol, className = 'w-5 h-5') => {
+  switch (symbol) {
+    case 'btc':
+      return <BitcoinIcon className={className} />;
+    case 'eth':
+      return <EthereumIcon className={className} />;
+    case 'usdt':
+      return <TetherIcon className={className} />;
+    case 'usdc':
+      return <UsdcIcon className={className} />;
+    case 'sol':
+      return <SolanaIcon className={className} />;
+    case 'bnb':
+      return <BnbIcon className={className} />;
+  }
+};
 
 export const CryptoDepositPanel = ({
   variant = 'light',
@@ -110,35 +137,33 @@ export const CryptoDepositPanel = ({
 
   return (
     <div className="space-y-4 text-left">
-      {/* Step 1: Select Coin */}
+      {/* Step 1: Select Coin (Dropdown) */}
       <div className="space-y-1.5">
         <p className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-white/60' : 'text-[#666]'}`}>
           1. Select Cryptocurrency
         </p>
-        <div className="grid grid-cols-3 gap-2">
-          {COIN_META.map((coin) => {
-            const active = selectedCoin === coin.id;
-            return (
-              <button
-                key={coin.id}
-                type="button"
-                onClick={() => handleSelectCoin(coin.id)}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all text-center ${
-                  active
-                    ? 'bg-[#ea580c] text-white border-[#ea580c] shadow-sm'
-                    : isDark
-                      ? 'bg-white/5 text-white/80 border-white/15 hover:border-[#ea580c]'
-                      : 'bg-[#f5f5f5] text-[#444] border-[#e2e2e2] hover:border-[#ea580c]'
-                }`}
-              >
-                <span className="block text-sm font-black">{coin.symbol}</span>
-                <span className={`block text-[10px] font-medium ${active ? 'text-white/80' : isDark ? 'text-white/50' : 'text-[#888]'}`}>
-                  {coin.name}
+        <Select value={selectedCoin} onValueChange={(val) => handleSelectCoin(val as CryptoSymbol)}>
+          <SelectTrigger
+            className={`w-full h-11 rounded-xl text-xs font-semibold ${
+              isDark
+                ? 'bg-white/10 border-white/20 text-white hover:bg-white/15'
+                : 'bg-[#fafafa] border-[#e2e2e2] text-[#1a1a1a] hover:border-[#ea580c]'
+            }`}
+          >
+            <SelectValue placeholder="Choose cryptocurrency" />
+          </SelectTrigger>
+          <SelectContent position="popper" className="rounded-xl">
+            {SUPPORTED_CRYPTO_COINS.map((coin) => (
+              <SelectItem key={coin.id} value={coin.id} className="py-2 cursor-pointer">
+                <span className="inline-flex items-center gap-2">
+                  {renderCoinIcon(coin.id, 'w-5 h-5 shrink-0')}
+                  <span className="font-bold">{coin.symbol}</span>
+                  <span className="text-muted-foreground text-xs">— {coin.name}</span>
                 </span>
-              </button>
-            );
-          })}
-        </div>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {/* Step 2: Select Network */}
