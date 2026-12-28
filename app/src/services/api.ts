@@ -407,9 +407,23 @@ export const cryptoApi = {
     return httpClient.get('/crypto/prices');
   },
 
-  async getWalletAddress(crypto: string, refresh?: boolean) {
-    const query = refresh ? '?refresh=true' : '';
-    return httpClient.get(`/crypto/wallet/${encodeURIComponent(crypto)}${query}`);
+  async getNetworks() {
+    return httpClient.get('/crypto/networks');
+  },
+
+  async getWalletAddress(
+    crypto: string,
+    options?: boolean | { network?: string; refresh?: boolean }
+  ) {
+    const params = new URLSearchParams();
+    if (typeof options === 'boolean') {
+      if (options) params.set('refresh', 'true');
+    } else if (options) {
+      if (options.network) params.set('network', options.network);
+      if (options.refresh) params.set('refresh', 'true');
+    }
+    const qs = params.toString();
+    return httpClient.get(`/crypto/wallet/${encodeURIComponent(crypto)}${qs ? `?${qs}` : ''}`);
   },
 
   async buy(data: {

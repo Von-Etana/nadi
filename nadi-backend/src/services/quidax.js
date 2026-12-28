@@ -1,6 +1,7 @@
 const axios = require('axios');
 const supabase = require('../utils/supabase');
 const logger = require('../utils/logger');
+const { normalizeNetworkId, resolveNetwork } = require('../utils/cryptoNetworks');
 
 class QuidaxService {
   constructor() {
@@ -166,88 +167,124 @@ class QuidaxService {
   }
 
   /**
-   * Fetch deposit address for a specific currency
+   * Fetch or generate deposit address for a specific currency and blockchain network
    */
-  async getDepositAddress(quidaxUserId, currency) {
+  async getDepositAddress(quidaxUserId, currency, requestedNetwork = null) {
     this.ensureConfigured();
 
     const coin = currency.toLowerCase();
+    const resolvedMeta = resolveNetwork(coin, requestedNetwork);
+    const targetNetwork = resolvedMeta?.quidaxCode || normalizeNetworkId(requestedNetwork) || (coin === 'usdt' ? 'trc20' : coin);
+    const isDefaultNetwork = !requestedNetwork || Boolean(resolvedMeta?.isDefault);
 
-    try {
-      const defaultRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/address`);
-      const defaultAddress = this.extractAddress(this.normalizeApiData(defaultRes));
-      if (defaultAddress) {
-        return { address: defaultAddress, network: coin, status: 'active', message: 'Wallet address ready' };
-      }
-    } catch (err) {
-      if (err.response?.status === 401 || err.response?.status === 403) throw err;
-      logger.warn(`Default deposit address unavailable for ${coin}: ${err.message}`);
-    }
+    const matchesRequestedNetwork = (item) => {
+      if (!item) return false;
+      const itemNet = normalizeNetworkId(item.network || item.protocol || item.currency);
+      if (!itemNet) return isDefaultNetwork;
+      if (itemNet === targetNetwork) return true;
+      if (coin === 'eth' && targetNetwork === 'erc20' && itemNet === 'eth') return true;
+      if (coin === 'btc' && targetNetwork === 'btc' && itemNet === 'btc') return true;
+      return false;
+    };
 
-    try {
-      const walletRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}`);
-      const wallet = this.normalizeApiData(walletRes);
-      const walletAddress = this.extractAddress(wallet);
-      if (walletAddress) {
-        return {
-          address: walletAddress,
-          network: wallet?.network || wallet?.currency || coin,
-          status: 'active',
-          providerAddressId: wallet?.id || null,
-          providerResponse: wallet,
-          message: 'Wallet address ready'
-        };
-      }
-    } catch (err) {
-      if (err.response?.status === 401 || err.response?.status === 403) throw err;
-      logger.warn(`Failed to fetch wallet for sub-user ${quidaxUserId} on ${coin}: ${err.message}`);
-    }
-
+    // 1. Check all existing generated addresses for this currency and pick exact network match
     try {
       const listRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/addresses`);
       const listed = this.normalizeApiData(listRes);
-      const listedAddress = this.extractAddress(listed);
-      if (listedAddress) {
-        const firstAddress = Array.isArray(listed) ? listed.find(item => this.extractAddress(item)) : listed;
+      const listArr = Array.isArray(listed) ? listed : (listed ? [listed] : []);
+      const matched = listArr.find((item) => this.extractAddress(item) && matchesRequestedNetwork(item));
+      if (matched) {
         return {
-          address: listedAddress,
-          network: firstAddress?.network || firstAddress?.currency || coin,
+          address: this.extractAddress(matched),
+          network: normalizeNetworkId(matched.network) || targetNetwork,
           status: 'active',
-          providerAddressId: firstAddress?.id || null,
-          providerResponse: firstAddress,
+          providerAddressId: matched.id || null,
+          providerResponse: matched,
           message: 'Wallet address ready'
         };
       }
     } catch (err) {
       if (err.response?.status === 401 || err.response?.status === 403) throw err;
-      logger.warn(`Failed to list addresses for sub-user ${quidaxUserId} on ${coin}: ${err.message}`);
+      logger.warn(`Failed to list addresses for sub-user ${quidaxUserId} on ${coin}/${targetNetwork}: ${err.message}`);
     }
 
-    // Generate new deposit address (pass TRC20 network explicitly for USDT)
-    logger.info(`Generating new ${coin} deposit address for sub-user ${quidaxUserId}`);
+    // 2. For the default network only, check the default wallet/address endpoints as a fast fallback
+    if (isDefaultNetwork) {
+      try {
+        const defaultRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/address`);
+        const defaultPayload = this.normalizeApiData(defaultRes);
+        const defaultAddress = this.extractAddress(defaultPayload);
+        if (defaultAddress && matchesRequestedNetwork(typeof defaultPayload === 'object' ? defaultPayload : { network: targetNetwork })) {
+          return {
+            address: defaultAddress,
+            network: normalizeNetworkId(defaultPayload?.network) || targetNetwork,
+            status: 'active',
+            message: 'Wallet address ready'
+          };
+        }
+      } catch (err) {
+        if (err.response?.status === 401 || err.response?.status === 403) throw err;
+        logger.warn(`Default deposit address unavailable for ${coin}: ${err.message}`);
+      }
+
+      try {
+        const walletRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}`);
+        const wallet = this.normalizeApiData(walletRes);
+        const walletAddress = this.extractAddress(wallet);
+        if (walletAddress && matchesRequestedNetwork(wallet)) {
+          return {
+            address: walletAddress,
+            network: normalizeNetworkId(wallet?.network) || targetNetwork,
+            status: 'active',
+            providerAddressId: wallet?.id || null,
+            providerResponse: wallet,
+            message: 'Wallet address ready'
+          };
+        }
+      } catch (err) {
+        if (err.response?.status === 401 || err.response?.status === 403) throw err;
+        logger.warn(`Failed to fetch wallet for sub-user ${quidaxUserId} on ${coin}: ${err.message}`);
+      }
+    }
+
+    // 3. Generate a new deposit address explicitly for the requested network
+    logger.info(`Generating new ${coin} (${targetNetwork}) deposit address for sub-user ${quidaxUserId}`);
+    const networkParam = coin === 'btc' ? undefined : { params: { network: targetNetwork } };
     const generateRes = await this.client.post(
       `/users/${quidaxUserId}/wallets/${coin}/addresses`,
       undefined,
-      coin === 'usdt' ? { params: { network: 'trc20' } } : undefined
+      networkParam
     );
     const generated = this.normalizeApiData(generateRes);
     let generatedAddress = this.extractAddress(generated);
-    let resolvedNetwork = generated?.network || generated?.currency || coin;
+    let resolvedNetwork = normalizeNetworkId(generated?.network) || targetNetwork;
     let resolvedAddressId = generated?.id || null;
 
-    // Provider generates addresses asynchronously — poll briefly so the user gets an address immediately when possible
+    // Provider generates addresses asynchronously — poll briefly for the requested network
     if (generateRes.data?.status === 'success' && !generatedAddress) {
       for (const delayMs of [1500, 2000, 2500]) {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         try {
-          const pollRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/address`);
-          const polled = this.normalizeApiData(pollRes);
-          const polledAddr = this.extractAddress(polled);
-          if (polledAddr) {
-            generatedAddress = polledAddr;
-            resolvedNetwork = polled?.network || resolvedNetwork;
-            resolvedAddressId = polled?.id || resolvedAddressId;
+          const pollListRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/addresses`);
+          const polledList = this.normalizeApiData(pollListRes);
+          const arr = Array.isArray(polledList) ? polledList : (polledList ? [polledList] : []);
+          const matchedPolled = arr.find((item) => this.extractAddress(item) && matchesRequestedNetwork(item));
+          if (matchedPolled) {
+            generatedAddress = this.extractAddress(matchedPolled);
+            resolvedNetwork = normalizeNetworkId(matchedPolled.network) || targetNetwork;
+            resolvedAddressId = matchedPolled.id || resolvedAddressId;
             break;
+          }
+          if (isDefaultNetwork) {
+            const pollRes = await this.client.get(`/users/${quidaxUserId}/wallets/${coin}/address`);
+            const polled = this.normalizeApiData(pollRes);
+            const polledAddr = this.extractAddress(polled);
+            if (polledAddr) {
+              generatedAddress = polledAddr;
+              resolvedNetwork = normalizeNetworkId(polled?.network) || targetNetwork;
+              resolvedAddressId = polled?.id || resolvedAddressId;
+              break;
+            }
           }
         } catch {
           // Continue polling

@@ -10,24 +10,22 @@ const quidaxService = require('../services/quidax');
 const { createNotification } = require('../services/notification');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
 const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
+const {
+  CRYPTO_NETWORKS,
+  getSupportedNetworks,
+  resolveNetwork,
+  validateCryptoAddress
+} = require('../utils/cryptoNetworks');
 
-function getNetworkForSymbol(symbol) {
-  switch (symbol.toLowerCase()) {
-    case 'btc': return 'Bitcoin Mainnet';
-    case 'eth': return 'ERC20 (Ethereum)';
-    case 'usdt': return 'TRC20 (Tron)';
-    default: return symbol.toUpperCase();
-  }
-}
-
-function getMinDepositForSymbol(symbol) {
-  switch (symbol.toLowerCase()) {
-    case 'btc': return '0.0001 BTC';
-    case 'eth': return '0.005 ETH';
-    case 'usdt': return '1.0 USDT';
-    default: return '0.01';
-  }
-}
+// @route   GET /api/v1/crypto/networks
+// @desc    Get supported deposit/withdrawal networks and validation hints per coin
+// @access  Private
+router.get('/networks', auth, (req, res) => {
+  res.json({
+    success: true,
+    networks: CRYPTO_NETWORKS
+  });
+});
 
 const MAX_CRYPTO_TRADE_NGN = Number(process.env.MAX_CRYPTO_TRADE_NGN) || 5000000;
 
@@ -119,19 +117,32 @@ router.get('/prices', auth, async (req, res) => {
 });
 
 // @route   GET /api/v1/crypto/wallet/:asset
-// @desc    Get crypto wallet address for deposit (generates Quidax subuser or falls back to admin wallet)
+// @desc    Get crypto wallet address for deposit on a specific blockchain network
 // @access  Private
 router.get('/wallet/:asset', auth, async (req, res) => {
   try {
     const { asset } = req.params;
     const forceRefresh = req.query.refresh === 'true';
+    const requestedNetwork = req.query.network ? String(req.query.network).trim() : null;
     const symbol = asset.toLowerCase();
     
     if (!['btc', 'eth', 'usdt'].includes(symbol)) {
       return res.status(400).json({ success: false, message: 'Unsupported cryptocurrency' });
     }
 
-    // 1. Fetch user profile from DB to check for cached address
+    const networkMeta = resolveNetwork(symbol, requestedNetwork);
+    if (!networkMeta) {
+      return res.status(400).json({
+        success: false,
+        message: `Unsupported network "${requestedNetwork}" for ${symbol.toUpperCase()}.`,
+        availableNetworks: getSupportedNetworks(symbol)
+      });
+    }
+
+    const cacheKey = `${symbol}:${networkMeta.id}`;
+    const availableNetworks = getSupportedNetworks(symbol);
+
+    // 1. Fetch user profile from DB to check for cached network-specific address
     const { data: userProfile } = await supabase
       .from('users')
       .select('preferences')
@@ -139,10 +150,14 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       .maybeSingle();
 
     const storedAddresses = userProfile?.preferences?.cryptoAddresses || {};
-    const existing = storedAddresses[symbol];
+    const existing = storedAddresses[cacheKey] || (networkMeta.isDefault ? storedAddresses[symbol] : null);
 
-    // Return cached address if available and no force refresh requested
-    if (existing?.address && existing.provider === 'quidax' && existing.verified === true && !forceRefresh) {
+    // Verify cached address still matches expected format for this network before serving
+    const existingFormatValid = existing?.address
+      ? validateCryptoAddress(symbol, networkMeta.id, existing.address).valid
+      : false;
+
+    if (existing?.address && existing.provider === 'quidax' && existing.verified === true && existingFormatValid && !forceRefresh) {
       let qrCodeUrl = null;
       try {
         qrCodeUrl = await QRCode.toDataURL(existing.address);
@@ -153,15 +168,20 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       return res.json({
         success: true,
         address: existing.address,
-        network: existing.network || getNetworkForSymbol(symbol),
-        minDeposit: getMinDepositForSymbol(symbol),
+        networkId: networkMeta.id,
+        network: networkMeta.label,
+        networkShortLabel: networkMeta.shortLabel,
+        minDeposit: networkMeta.minDeposit,
+        estimatedArrival: networkMeta.estimatedArrival,
+        addressPrefixHint: networkMeta.addressPrefixHint,
+        availableNetworks,
         qrCodeUrl,
         status: 'active',
         message: 'Wallet address ready'
       });
     }
 
-    let addressResult = { address: null, network: getNetworkForSymbol(symbol), status: 'pending' };
+    let addressResult = { address: null, network: networkMeta.id, status: 'pending' };
 
     try {
       // 2. Fetch or create the user's Quidax sub-user ID
@@ -172,15 +192,24 @@ router.get('/wallet/:asset', auth, async (req, res) => {
         req.user.last_name
       );
 
-      // 3. Fetch/generate deposit address from Quidax
-      addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol);
+      // 3. Fetch/generate deposit address from Quidax for the requested network
+      addressResult = await quidaxService.getDepositAddress(quidaxUserId, symbol, networkMeta.id);
     } catch (quidaxErr) {
       const providerAuthError = quidaxErr.response?.status === 401 || quidaxErr.response?.status === 403;
       const providerNotConfigured = quidaxErr.message === 'CRYPTO_PROVIDER_NOT_CONFIGURED';
+      const providerUnsupportedNetwork = quidaxErr.response?.status === 400 || quidaxErr.response?.status === 422;
       if (providerAuthError) {
         logger.error(`Quidax rejected deposit-address credentials (${quidaxErr.response.status}). Check QUIDAX_API_KEY on the backend host.`);
       } else {
-        logger.warn(`Crypto address generation unavailable for ${symbol}: ${quidaxErr.message}`);
+        logger.warn(`Crypto address generation unavailable for ${symbol}/${networkMeta.id}: ${quidaxErr.response?.data?.message || quidaxErr.message}`);
+      }
+      if (providerUnsupportedNetwork) {
+        return res.status(400).json({
+          success: false,
+          code: 'NETWORK_UNAVAILABLE',
+          availableNetworks,
+          message: `${networkMeta.label} deposit addresses are not currently enabled on this account. Please choose another network.`
+        });
       }
       return res.status(503).json({
         success: false,
@@ -191,19 +220,24 @@ router.get('/wallet/:asset', auth, async (req, res) => {
       });
     }
 
-    // Cache valid address to DB preferences
+    // Cache valid address under network-specific key (and legacy key if default)
     if (addressResult.address) {
       const { data: latestProfile, error: profileError } = await supabase.from('users').select('preferences').eq('id', req.user.id).single();
       if (profileError) throw profileError;
       const preferences = latestProfile.preferences || {};
       preferences.cryptoAddresses = preferences.cryptoAddresses || {};
-      preferences.cryptoAddresses[symbol] = {
+      const record = {
         provider: 'quidax',
         verified: true,
         address: addressResult.address,
-        network: addressResult.network || getNetworkForSymbol(symbol),
+        networkId: networkMeta.id,
+        network: networkMeta.label,
         updatedAt: new Date().toISOString()
       };
+      preferences.cryptoAddresses[cacheKey] = record;
+      if (networkMeta.isDefault) {
+        preferences.cryptoAddresses[symbol] = record;
+      }
 
       const { error: cacheError } = await supabase
         .from('users')
@@ -224,8 +258,13 @@ router.get('/wallet/:asset', auth, async (req, res) => {
     res.json({
       success: true,
       address: addressResult.address,
-      network: addressResult.network || getNetworkForSymbol(symbol),
-      minDeposit: getMinDepositForSymbol(symbol),
+      networkId: networkMeta.id,
+      network: networkMeta.label,
+      networkShortLabel: networkMeta.shortLabel,
+      minDeposit: networkMeta.minDeposit,
+      estimatedArrival: networkMeta.estimatedArrival,
+      addressPrefixHint: networkMeta.addressPrefixHint,
+      availableNetworks,
       qrCodeUrl,
       status: addressResult.status || 'active',
       providerAddressId: addressResult.providerAddressId,
@@ -514,6 +553,27 @@ router.post('/withdraw', auth, [
     }
 
     const { crypto, amount, address, network, transactionPin } = req.body;
+    const symbol = crypto.toLowerCase();
+    const trimmedAddress = String(address || '').trim();
+    const networkMeta = resolveNetwork(symbol, network);
+
+    if (!networkMeta) {
+      return res.status(400).json({
+        success: false,
+        message: `Unsupported withdrawal network "${network}" for ${symbol.toUpperCase()}.`
+      });
+    }
+
+    const addrCheck = validateCryptoAddress(symbol, networkMeta.id, trimmedAddress);
+    if (!addrCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        code: addrCheck.mismatch ? 'NETWORK_ADDRESS_MISMATCH' : 'INVALID_ADDRESS',
+        suggestedNetworks: addrCheck.suggestedNetworks,
+        message: addrCheck.message
+      });
+    }
+
     const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
     if (!pinCheck.ok) {
       return res.status(pinCheck.status).json({
@@ -522,7 +582,6 @@ router.post('/withdraw', auth, [
         message: pinCheck.message
       });
     }
-    const symbol = crypto.toLowerCase();
     const reference = `CRY-WTH-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // 1. Execute DB transaction atomically (checks balance and debits)
@@ -531,7 +590,7 @@ router.post('/withdraw', auth, [
       p_symbol: symbol,
       p_amount: amount,
       p_ref: reference,
-      p_address: address
+      p_address: trimmedAddress
     });
 
     if (dbErr || !txResult?.success) {
@@ -553,23 +612,24 @@ router.post('/withdraw', auth, [
         req.user.last_name
       );
 
-      // 3. Trigger crypto withdrawal with explicit network and reference
+      // 3. Trigger crypto withdrawal with explicit validated network and reference
       const quidaxResponse = await quidaxService.createWithdrawal(
         quidaxUserId,
         symbol,
         amount,
-        address,
-        { network, reference }
+        trimmedAddress,
+        { network: networkMeta.quidaxCode, reference }
       );
 
       if (quidaxResponse.status === 'success') {
-        // Update transaction reference from Quidax
+        // Update transaction reference & network metadata
         await supabase
           .from('transactions')
           .update({
             provider: {
               name: 'quidax',
-              reference: String(quidaxResponse.data.id)
+              reference: String(quidaxResponse.data.id),
+              network: networkMeta.id
             }
           })
           .eq('id', txId);
@@ -578,7 +638,7 @@ router.post('/withdraw', auth, [
           user: req.user.id,
           type: 'transaction',
           title: `${symbol.toUpperCase()} Withdrawal Initiated`,
-          message: `Your withdrawal of ${Number(amount).toFixed(6)} ${symbol.toUpperCase()} to ${address} is being processed.`,
+          message: `Your withdrawal of ${Number(amount).toFixed(6)} ${symbol.toUpperCase()} (${networkMeta.label}) to ${trimmedAddress} is being processed.`,
           relatedTo: { table: 'transactions', id: txId }
         }).catch(() => undefined);
 

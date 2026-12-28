@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { 
   ArrowDownLeft, 
   ArrowUpRight, 
   RefreshCw, 
   AlertCircle, 
-  Copy, 
+  AlertTriangle,
   ArrowRightLeft,
-  Check
+  Check,
+  ShieldCheck
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,17 +15,13 @@ import { cryptoApi } from '@/services/api';
 import { BitcoinIcon, EthereumIcon, TetherIcon } from '@/components/icons';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
-
-const getDepositNetworkLabel = (asset: string, providerNetwork?: string | null) => {
-  const normalized = String(providerNetwork || '').trim().toLowerCase();
-  if (normalized && ![asset.toLowerCase(), 'btc', 'eth', 'usdt'].includes(normalized)) {
-    return providerNetwork;
-  }
-  if (asset === 'btc') return 'Bitcoin Mainnet';
-  if (asset === 'eth') return 'Ethereum (ERC20)';
-  if (asset === 'usdt') return 'Tron (TRC20)';
-  return providerNetwork || asset.toUpperCase();
-};
+import { CryptoDepositPanel } from '@/components/dashboard/CryptoDepositPanel';
+import {
+  findNetworkOption,
+  getDefaultNetwork,
+  getNetworksForCoin,
+  validateCryptoAddressClient
+} from '@/utils/cryptoNetworks';
 
 const getCryptoSvgIcon = (symbol: string, className = "w-8 h-8") => {
   switch (symbol.toLowerCase()) {
@@ -63,23 +60,25 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [cryptoHistory, setCryptoHistory] = useState<any[]>([]);
   const hasPrices = ['btc','eth','usdt'].every(symbol => Number.isFinite(prices[symbol]) && prices[symbol]>0);
-  // Wallet address state
-  const [selectedWalletCoin, setSelectedWalletCoin] = useState('btc');
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
-  const [walletNetwork, setWalletNetwork] = useState<string | null>(null);
-  const [walletMinDeposit, setWalletMinDeposit] = useState<string | null>(null);
-  const [walletQrCodeUrl, setWalletQrCodeUrl] = useState<string | null>(null);
-  const [walletAddressStatus, setWalletAddressStatus] = useState<'idle' | 'active' | 'pending' | 'error'>('idle');
-  const [walletAddressMessage, setWalletAddressMessage] = useState<string | null>(null);
-  const [addressLoading, setAddressLoading] = useState(false);
-  const [copiedAddress, setCopiedAddress] = useState(false);
 
   // Form states
   const [selectedCoin, setSelectedCoin] = useState('btc');
   const [tradeAmount, setTradeAmount] = useState('');
   const [swapToCoin, setSwapToCoin] = useState('usdt');
+  const [withdrawNetwork, setWithdrawNetwork] = useState(() => getDefaultNetwork('btc').id);
   const [withdrawAddress, setWithdrawAddress] = useState('');
+  const [withdrawNetworkConfirmed, setWithdrawNetworkConfirmed] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+
+  const withdrawNetworks = useMemo(() => getNetworksForCoin(selectedCoin), [selectedCoin]);
+  const activeWithdrawNet = useMemo(
+    () => findNetworkOption(selectedCoin, withdrawNetwork) || withdrawNetworks[0],
+    [selectedCoin, withdrawNetwork, withdrawNetworks]
+  );
+  const withdrawAddressCheck = useMemo(
+    () => validateCryptoAddressClient(selectedCoin, withdrawNetwork, withdrawAddress),
+    [selectedCoin, withdrawNetwork, withdrawAddress]
+  );
 
   const cryptos = [
     { id: 'btc', name: 'Bitcoin', symbol: 'BTC', price: prices.btc, change: priceChanges.btc, balance: assets.find(a => a.symbol === 'btc')?.balance ?? initialCryptoBalance, lockedBalance: assets.find(a => a.symbol === 'btc')?.lockedBalance || 0 },
@@ -126,63 +125,22 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
     }
   };
 
-  const fetchWalletAddress = async (coin: string, refresh = false) => {
-    try {
-      setAddressLoading(true);
-      setWalletAddress(null);
-      setWalletNetwork(null);
-      setWalletMinDeposit(null);
-      setWalletQrCodeUrl(null);
-      setWalletAddressStatus('idle');
-      setWalletAddressMessage(null);
-      setCopiedAddress(false);
-
-      const res = await cryptoApi.getWalletAddress(coin, refresh);
-      if (res.data && res.data.success) {
-        const address = typeof res.data.address === 'string' ? res.data.address : null;
-        setWalletAddress(address);
-        setWalletNetwork(res.data.network || null);
-        setWalletMinDeposit(res.data.minDeposit || null);
-        setWalletQrCodeUrl(res.data.qrCodeUrl || null);
-        setWalletAddressStatus(address ? 'active' : (res.data.status === 'pending' ? 'pending' : 'error'));
-        setWalletAddressMessage(res.data.message || (address ? 'Wallet address ready' : 'Wallet address is not ready yet.'));
-      } else {
-        setWalletAddressStatus('error');
-        setWalletAddressMessage(res.error || 'Failed to generate address');
-      }
-    } catch (err: any) {
-      console.error(err);
-      setWalletAddressStatus('error');
-      setWalletAddressMessage('Address unavailable. Please try again later.');
-    } finally {
-      setAddressLoading(false);
-    }
-  };
-
   useEffect(() => {
     void fetchCryptoData();
     const timer = setInterval(() => { void fetchCryptoData(); }, 30000);
     return () => clearInterval(timer);
   }, []);
 
+  // Reset withdrawal network to coin default when coin changes
   useEffect(() => {
-    fetchWalletAddress(selectedWalletCoin);
-  }, [selectedWalletCoin]);
+    setWithdrawNetwork(getDefaultNetwork(selectedCoin).id);
+    setWithdrawNetworkConfirmed(false);
+  }, [selectedCoin]);
 
-  // Auto-poll while deposit address generation is pending
+  // Require fresh confirmation whenever network or address changes
   useEffect(() => {
-    if (walletAddressStatus !== 'pending') return;
-    let attempts = 0;
-    const interval = setInterval(() => {
-      attempts += 1;
-      if (attempts > 5) {
-        clearInterval(interval);
-        return;
-      }
-      fetchWalletAddress(selectedWalletCoin);
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [walletAddressStatus, selectedWalletCoin]);
+    setWithdrawNetworkConfirmed(false);
+  }, [withdrawNetwork, withdrawAddress]);
 
   // Prevent swap from targeting the same coin when source coin changes
   useEffect(() => {
@@ -234,6 +192,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           crypto: selectedCoin,
           amount: parseFloat(tradeAmount),
           address: withdrawAddress.trim(),
+          network: withdrawNetwork,
           transactionPin
         });
       }
@@ -242,6 +201,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
         setSuccess(`Successfully completed ${activeAction} trade!`);
         setTradeAmount('');
         setWithdrawAddress('');
+        setWithdrawNetworkConfirmed(false);
         fetchCryptoData();
       } else {
         setError(response.error || 'Trade transaction failed');
@@ -256,17 +216,31 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
 
   const handleTradeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     if (!tradeAmount || parseFloat(tradeAmount) <= 0) {
       setError('Please enter a valid amount');
       return;
     }
-    if (activeAction === 'withdraw' && !withdrawAddress.trim()) {
-      setError('Enter a withdrawal address');
-      return;
+    if (activeAction === 'withdraw') {
+      if (!withdrawAddress.trim()) {
+        setError('Enter a withdrawal address');
+        return;
+      }
+      if (!withdrawAddressCheck.valid) {
+        setError(withdrawAddressCheck.message || 'Recipient address does not match the selected network.');
+        return;
+      }
+      if (!withdrawNetworkConfirmed) {
+        setError(`Please confirm the recipient wallet supports ${selectedCoin.toUpperCase()} on ${activeWithdrawNet?.label || withdrawNetwork}.`);
+        return;
+      }
     }
     await requestPin(executeTrade, {
       title: `Authorize Crypto ${activeAction.toUpperCase()}`,
-      description: `Enter your 4-digit PIN to confirm this ${activeAction} order`
+      description:
+        activeAction === 'withdraw'
+          ? `Send ${tradeAmount} ${selectedCoin.toUpperCase()} via ${activeWithdrawNet?.label || withdrawNetwork} to ${withdrawAddress.trim().slice(0, 8)}...${withdrawAddress.trim().slice(-6)}`
+          : `Enter your 4-digit PIN to confirm this ${activeAction} order`
     });
   };
 
@@ -396,115 +370,12 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
           </div>
 
           {/* Deposit/Receive Addresses */}
-          <div className="bg-white rounded-3xl p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
+          <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e2e2e2]/60 shadow-sm space-y-4">
             <div>
               <h3 className="text-base font-bold text-[#1a1a1a]">Receive Cryptocurrency</h3>
-              <p className="text-xs text-[#999]">Generate instant wallet addresses for direct deposits</p>
+              <p className="text-xs text-[#999]">Select your coin and network carefully before depositing</p>
             </div>
-            
-            <div className="flex gap-2">
-              {cryptos.map((coin) => (
-                <button
-                  key={coin.id}
-                  onClick={() => setSelectedWalletCoin(coin.id)}
-                  className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all ${
-                    selectedWalletCoin === coin.id
-                      ? 'bg-[#ea580c] text-white'
-                      : 'bg-[#f5f5f5] text-[#666] hover:bg-[#e2e2e2]'
-                  }`}
-                >
-                  {coin.symbol}
-                </button>
-              ))}
-            </div>
-
-            <div className="bg-[#fcfcfc] border border-[#e2e2e2] rounded-2xl p-5 text-center space-y-4">
-              {addressLoading ? (
-                <div className="flex flex-col items-center gap-2 py-6">
-                  <RefreshCw className="w-7 h-7 text-[#ea580c] animate-spin" />
-                  <p className="text-xs text-[#666] font-medium">Generating deposit address...</p>
-                </div>
-              ) : walletAddressStatus === 'active' && walletAddress ? (
-                <div className="space-y-3.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#1a1a1a] uppercase tracking-wide">{selectedWalletCoin} Deposit Address</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full">
-                      Network: {getDepositNetworkLabel(selectedWalletCoin, walletNetwork)}
-                    </span>
-                  </div>
-
-                  {/* QR Code */}
-                  {walletQrCodeUrl && (
-                    <div className="flex justify-center my-1">
-                      <div className="p-2 bg-white rounded-xl border border-[#e2e2e2] shadow-sm">
-                        <img src={walletQrCodeUrl} alt="Deposit QR Code" className="w-36 h-36 object-contain" />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="bg-[#f5f5f5] p-3 rounded-xl border border-[#e2e2e2] break-all font-mono text-[11px] text-[#1a1a1a] select-all font-semibold">
-                    {walletAddress}
-                  </div>
-
-                  {walletMinDeposit && (
-                    <p className="text-[10px] text-[#888]">Minimum Deposit: <strong className="text-[#333]">{walletMinDeposit}</strong></p>
-                  )}
-
-                  <div className="flex gap-2 justify-center pt-1">
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(walletAddress);
-                        setCopiedAddress(true);
-                        setTimeout(() => setCopiedAddress(false), 2500);
-                      }}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold rounded-xl transition-all shadow-sm active:scale-[0.98]"
-                    >
-                      {copiedAddress ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      {copiedAddress ? 'Address Copied!' : 'Copy Address'}
-                    </button>
-
-                    <button
-                      onClick={() => fetchWalletAddress(selectedWalletCoin, true)}
-                      title="Re-generate / Refresh Address"
-                      className="p-2.5 bg-white border border-[#e2e2e2] hover:border-[#ea580c] text-[#666] hover:text-[#ea580c] rounded-xl transition-all"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ) : walletAddressStatus === 'pending' ? (
-                <div className="space-y-3 py-4">
-                  <AlertCircle className="w-7 h-7 text-orange-500 mx-auto animate-pulse" />
-                  <div>
-                    <p className="text-xs font-bold text-[#1a1a1a]">Address Generation Pending</p>
-                    <p className="text-[11px] text-[#666] mt-1">
-                      {walletAddressMessage || 'The crypto gateway is creating your deposit address. Please check back shortly.'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => fetchWalletAddress(selectedWalletCoin)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#f5f5f5] hover:bg-[#e2e2e2] text-[#1a1a1a] text-xs font-bold rounded-xl transition-colors"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Check Status
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3 py-4">
-                  <AlertCircle className="w-7 h-7 text-red-500 mx-auto" />
-                  <p className="text-xs text-red-500 font-semibold">
-                    {walletAddressMessage || 'Failed to load deposit address.'}
-                  </p>
-                  <button
-                    onClick={() => fetchWalletAddress(selectedWalletCoin, true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#f5f5f5] hover:bg-[#e2e2e2] text-[#1a1a1a] text-xs font-bold rounded-xl transition-colors"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Retry Generation
-                  </button>
-                </div>
-              )}
-            </div>
+            <CryptoDepositPanel variant="light" initialCoin="usdt" />
           </div>
         </div>
 
@@ -581,16 +452,124 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
             )}
 
             {activeAction === 'withdraw' && (
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-[#1a1a1a]">Withdrawal Address</label>
-                <Input
-                  type="text"
-                  placeholder="Paste external wallet address"
-                  value={withdrawAddress}
-                  onChange={(e) => setWithdrawAddress(e.target.value)}
-                  className="h-12 rounded-xl border-[#e2e2e2] font-mono text-xs"
-                  required
-                />
+              <div className="space-y-3.5">
+                {/* Network Picker for Withdrawals */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#1a1a1a]">Select Withdrawal Network</label>
+                  <div className={`grid gap-2 ${withdrawNetworks.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    {withdrawNetworks.map((net) => {
+                      const active = withdrawNetwork === net.id;
+                      return (
+                        <button
+                          key={net.id}
+                          type="button"
+                          onClick={() => setWithdrawNetwork(net.id)}
+                          className={`p-2.5 rounded-xl border text-left transition-all ${
+                            active
+                              ? 'border-[#ea580c] bg-orange-50 ring-1 ring-[#ea580c]'
+                              : 'border-[#e2e2e2] bg-white hover:border-[#ea580c]/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-extrabold text-[#1a1a1a]">{net.shortLabel}</span>
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${active ? 'bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-600'}`}>
+                              {net.badge}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-[#666] truncate mt-0.5">{net.label}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Recipient Address Input + Live Format/Mismatch Guard */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-[#1a1a1a]">Withdrawal Address</label>
+                    {activeWithdrawNet && (
+                      <span className="text-[10px] text-[#777]">{activeWithdrawNet.addressPrefixHint}</span>
+                    )}
+                  </div>
+                  <Input
+                    type="text"
+                    placeholder={
+                      activeWithdrawNet?.id === 'trc20'
+                        ? 'Paste Tron (TRC20) address starting with T...'
+                        : activeWithdrawNet?.isEvm
+                          ? `Paste ${activeWithdrawNet.shortLabel} address starting with 0x...`
+                          : 'Paste Bitcoin address (bc1..., 1..., or 3...)'
+                    }
+                    value={withdrawAddress}
+                    onChange={(e) => setWithdrawAddress(e.target.value)}
+                    className={`h-12 rounded-xl font-mono text-xs ${
+                      withdrawAddressCheck.status === 'valid'
+                        ? 'border-emerald-400 focus-visible:ring-emerald-400'
+                        : withdrawAddressCheck.status === 'mismatch' || withdrawAddressCheck.status === 'invalid'
+                          ? 'border-red-400 focus-visible:ring-red-400'
+                          : 'border-[#e2e2e2]'
+                    }`}
+                    required
+                  />
+
+                  {/* Live Validation Feedback */}
+                  {withdrawAddressCheck.status === 'valid' && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                        {withdrawAddressCheck.message}
+                      </p>
+                      {withdrawAddressCheck.isEvmSharedFormat && activeWithdrawNet && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 flex items-start gap-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            ERC20, BEP20, and Polygon all start with <code>0x</code>. Double-check that the recipient
+                            wallet is specifically set to <strong>{activeWithdrawNet.label}</strong>.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(withdrawAddressCheck.status === 'mismatch' || withdrawAddressCheck.status === 'invalid') && (
+                    <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-[11px] text-red-700 space-y-2">
+                      <div className="flex items-start gap-1.5 font-semibold">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-600" />
+                        <span>{withdrawAddressCheck.message}</span>
+                      </div>
+                      {withdrawAddressCheck.suggestedNetworks.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {withdrawAddressCheck.suggestedNetworks.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setWithdrawNetwork(s.id)}
+                              className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold transition-colors"
+                            >
+                              Switch to {s.shortLabel} ({s.label})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Irreversible Transfer Confirmation Checkbox */}
+                {withdrawAddressCheck.valid && activeWithdrawNet && (
+                  <label className="flex items-start gap-2.5 rounded-xl border border-orange-200 bg-orange-50/70 p-3 cursor-pointer text-[11px] text-[#7c2d12]">
+                    <input
+                      type="checkbox"
+                      checked={withdrawNetworkConfirmed}
+                      onChange={(e) => setWithdrawNetworkConfirmed(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[#ea580c] rounded shrink-0"
+                    />
+                    <span>
+                      I confirm the recipient wallet supports <strong>{selectedCoin.toUpperCase()}</strong> on{' '}
+                      <strong>{activeWithdrawNet.label}</strong>. I understand crypto transfers cannot be reversed.
+                    </span>
+                  </label>
+                )}
               </div>
             )}
 

@@ -6,6 +6,7 @@ const axios = require('axios');
 const supabase = require('../utils/supabase');
 const { createNotification } = require('../services/notification');
 const logger = require('../utils/logger');
+const { resolveNetwork } = require('../utils/cryptoNetworks');
 
 const FLUTTERWAVE_WEBHOOK_SECRET = process.env.FLUTTERWAVE_WEBHOOK_SECRET;
 const QUIDAX_WEBHOOK_SECRET = process.env.QUIDAX_WEBHOOK_SECRET;
@@ -127,13 +128,20 @@ router.post('/quidax', async (req, res) => {
         if (targetUser) {
           const prefs = targetUser.preferences && typeof targetUser.preferences === 'object' ? targetUser.preferences : {};
           const cryptoAddresses = prefs.cryptoAddresses && typeof prefs.cryptoAddresses === 'object' ? prefs.cryptoAddresses : {};
-          cryptoAddresses[symbol] = {
+          const resolvedNet = resolveNetwork(symbol, data.network);
+          const netId = resolvedNet?.id || String(data.network || symbol).toLowerCase();
+          const record = {
             provider: 'quidax',
             verified: true,
             address: String(generatedAddress),
-            network: data.network || symbol,
+            networkId: netId,
+            network: resolvedNet?.label || data.network || symbol,
             updatedAt: new Date().toISOString()
           };
+          cryptoAddresses[`${symbol}:${netId}`] = record;
+          if (!resolvedNet || resolvedNet.isDefault) {
+            cryptoAddresses[symbol] = record;
+          }
           await supabase
             .from('users')
             .update({

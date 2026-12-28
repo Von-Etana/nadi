@@ -17,10 +17,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
-import { cryptoApi, walletApi } from '@/services/api';
+import { walletApi } from '@/services/api';
 import { paymentService } from '@/services/payment';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
+import { CryptoDepositPanel } from '@/components/dashboard/CryptoDepositPanel';
 import { toast } from 'sonner';
 
 interface WalletTabProps {
@@ -52,12 +53,6 @@ export const WalletTab = ({
   const [virtualAccount, setVirtualAccount] = useState<any>(null);
   const [virtualAccountLoading, setVirtualAccountLoading] = useState(true);
   const [virtualAccountError, setVirtualAccountError] = useState<string | null>(null);
-  const [selectedCrypto, setSelectedCrypto] = useState<'btc' | 'eth' | 'usdt'>('btc');
-  const [cryptoAddress, setCryptoAddress] = useState<string | null>(null);
-  const [cryptoNetwork, setCryptoNetwork] = useState<string | null>(null);
-  const [cryptoAddressMessage, setCryptoAddressMessage] = useState<string | null>(null);
-  const [cryptoAddressLoading, setCryptoAddressLoading] = useState(false);
-  const [cryptoAddressRetry, setCryptoAddressRetry] = useState(0);
   const [loading, setLoading] = useState(true);
 
   // Form states
@@ -140,27 +135,6 @@ export const WalletTab = ({
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    if (activeMethod !== 'crypto') return;
-    let cancelled = false;
-    setCryptoAddress(null);
-    setCryptoNetwork(null);
-    setCryptoAddressMessage(null);
-    setCryptoAddressLoading(true);
-    cryptoApi.getWalletAddress(selectedCrypto).then((res) => {
-      if (cancelled) return;
-      const address = res.data?.success && typeof res.data.address === 'string' ? res.data.address : null;
-      setCryptoAddress(address);
-      setCryptoNetwork(res.data?.network || null);
-      setCryptoAddressMessage(address ? null : res.error || res.data?.message || 'Deposit address is unavailable. Please try again.');
-    }).catch(() => {
-      if (!cancelled) setCryptoAddressMessage('Deposit address is unavailable. Please try again.');
-    }).finally(() => {
-      if (!cancelled) setCryptoAddressLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [activeMethod, selectedCrypto, cryptoAddressRetry]);
 
   const hasBvnReady = Boolean(user?.bvnVerified || user?.hasBvn);
 
@@ -667,37 +641,17 @@ export const WalletTab = ({
           )}
 
           {activeMethod === 'crypto' && (
-            <div className="bg-[#1a1a1a] rounded-2xl p-6 text-center text-white space-y-4">
-              <TrendingUp className="w-12 h-12 text-[#ea580c] mx-auto" />
-              <div>
-                <p className="font-bold">Fund with Cryptocurrency</p>
-                <p className="text-xs text-white/60 max-w-xs mx-auto">Use the address and network shown for the selected asset.</p>
+            <div className="bg-[#1a1a1a] rounded-2xl p-5 sm:p-6 text-white space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#ea580c]/20 flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-5 h-5 text-[#ea580c]" />
+                </div>
+                <div>
+                  <p className="font-bold text-sm sm:text-base">Fund with Cryptocurrency</p>
+                  <p className="text-xs text-white/60">Choose your coin &amp; matching blockchain network below</p>
+                </div>
               </div>
-              <div className="flex gap-2" role="group" aria-label="Deposit asset">
-                {(['btc', 'eth', 'usdt'] as const).map((coin) => (
-                  <button key={coin} type="button" onClick={() => setSelectedCrypto(coin)} aria-pressed={selectedCrypto === coin}
-                    className={`flex-1 py-2 text-sm font-semibold rounded border ${selectedCrypto === coin ? 'border-[#ea580c] bg-[#ea580c] text-white' : 'border-white/20 text-white/70 hover:bg-white/10'}`}>
-                    {coin.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-              <div className="bg-white/5 border border-white/10 rounded p-4 text-left space-y-3">
-                {cryptoAddressLoading ? <p className="text-sm text-white/70">Loading deposit address...</p> : cryptoAddress ? (
-                  <>
-                    <p className="text-sm"><span className="text-white/60">Network: </span><strong>{cryptoNetwork && cryptoNetwork.toLowerCase() !== selectedCrypto ? cryptoNetwork : selectedCrypto === 'btc' ? 'Bitcoin Mainnet' : selectedCrypto === 'eth' ? 'Ethereum (ERC20)' : 'Tron (TRC20)'}</strong></p>
-                    <p className="text-sm font-mono break-all select-all">{cryptoAddress}</p>
-                    <Button type="button" onClick={async () => {
-                      try { await navigator.clipboard.writeText(cryptoAddress); toast.success('Address copied'); }
-                      catch { toast.error('Could not copy address'); }
-                    }} className="bg-[#ea580c] hover:bg-[#c2410c] text-white"><Copy className="w-4 h-4 mr-2" />Copy address</Button>
-                  </>
-                ) : (
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-sm text-white/70">{cryptoAddressMessage || 'Address not ready yet.'}</p>
-                    <Button type="button" variant="outline" onClick={() => setCryptoAddressRetry((value) => value + 1)}><RefreshCw className="w-4 h-4 mr-2" />Retry</Button>
-                  </div>
-                )}
-              </div>
+              <CryptoDepositPanel variant="dark" initialCoin="usdt" />
             </div>
           )}
         </div>
