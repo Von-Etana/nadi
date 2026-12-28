@@ -56,20 +56,23 @@ async function fetchCategories(queryParams = {}) {
     throw new Error(response.data?.message || 'Failed to retrieve Flutterwave bill categories');
   }
 
-  const list = Array.isArray(response.data?.data) ? response.data.data : [];
+  const rawList = Array.isArray(response.data?.data) ? response.data.data : [];
+  const requestedCountry = String(queryParams.country || 'NG').toUpperCase();
+  const list = rawList.filter((item) => !item?.country || String(item.country).toUpperCase() === requestedCountry);
   billersCache.set(cacheKey, { data: list, expiresAt: Date.now() + CACHE_TTL_MS });
   return list;
 }
 
-function inferDataNetworkLabel(biller) {
+function inferDataNetworkKey(biller) {
   const text = `${biller?.biller_name || ''} ${biller?.short_name || ''} ${biller?.name || ''}`.toUpperCase();
-  if (text.includes('MTN')) return 'MTN Nigeria Data';
-  if (text.includes('AIRTEL')) return 'Airtel Nigeria Data';
-  if (text.includes('GLO')) return 'Glo Nigeria Data';
-  if (text.includes('9MOBILE') || text.includes('ETISALAT')) return '9mobile Nigeria Data';
-  if (text.includes('SPECTRANET')) return 'Spectranet Data';
-  if (text.includes('SMILE')) return 'Smile Data';
-  return biller?.name || biller?.short_name || biller?.biller_name || 'Mobile Data';
+  if (text.includes('MTN')) return { key: 'mtn', label: 'MTN Nigeria Data' };
+  if (text.includes('AIRTEL')) return { key: 'airtel', label: 'Airtel Nigeria Data' };
+  if (text.includes('GLO')) return { key: 'glo', label: 'Glo Nigeria Data' };
+  if (text.includes('9MOBILE') || text.includes('ETISALAT')) return { key: '9mobile', label: '9mobile Nigeria Data' };
+  if (text.includes('SPECTRANET')) return { key: 'spectranet', label: 'Spectranet Data' };
+  if (text.includes('SMILE')) return { key: 'smile', label: 'Smile Data' };
+  const fallbackKey = String(biller?.biller_code || 'other').toLowerCase();
+  return { key: fallbackKey, label: biller?.name || biller?.short_name || biller?.biller_name || 'Mobile Data' };
 }
 
 function formatNigeriaPhone(phone) {
@@ -135,20 +138,39 @@ async function getBillersByCategory(category, country = 'NG') {
     });
   }
 
+  // Flutterwave Nigeria Airtime uses a single unified AIRTIME biller (BIL099) for all 4 networks.
+  // Present clean Nigerian network tiles while keeping the underlying billerCode/itemCode intact.
+  if (category === 'airtime' && country.toUpperCase() === 'NG' && normalized.length === 1) {
+    const base = normalized[0];
+    const ngNetworks = [
+      { slug: 'mtn', label: 'MTN Nigeria' },
+      { slug: 'airtel', label: 'Airtel Nigeria' },
+      { slug: 'glo', label: 'Glo Nigeria' },
+      { slug: '9mobile', label: '9mobile Nigeria' }
+    ];
+    return ngNetworks.map((net) => ({
+      ...base,
+      id: `flw:${base.billerCode}:${base.itemCode}:${net.slug}`,
+      code: `flw:${base.billerCode}:${base.itemCode}:${net.slug}`,
+      name: net.label
+    }));
+  }
+
   return normalized;
 }
 
 async function getDataNetworks(country = 'NG') {
   const raw = await fetchCategories({ data_bundle: 1, country });
-  const byCode = new Map();
+  const byNetwork = new Map();
 
   for (const b of raw) {
-    if (!b?.biller_code || !b?.item_code) continue;
-    if (!byCode.has(b.biller_code)) {
-      byCode.set(b.biller_code, {
-        id: `flw-data:${b.biller_code}`,
-        name: inferDataNetworkLabel(b),
-        code: `flw-data:${b.biller_code}`,
+    if (!b?.biller_code || !b?.item_code || Number(b.amount || 0) <= 0) continue;
+    const { key, label } = inferDataNetworkKey(b);
+    if (!byNetwork.has(key)) {
+      byNetwork.set(key, {
+        id: `flw-data:${key}`,
+        name: label,
+        code: `flw-data:${key}`,
         billerCode: b.biller_code,
         denominationType: 'FIXED',
         minAmount: 100,
@@ -161,18 +183,37 @@ async function getDataNetworks(country = 'NG') {
     }
   }
 
-  return Array.from(byCode.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const order = ['mtn', 'airtel', 'glo', '9mobile', 'smile', 'spectranet'];
+  return Array.from(byNetwork.values()).sort((a, b) => {
+    const ka = a.id.replace('flw-data:', '');
+    const kb = b.id.replace('flw-data:', '');
+    const ia = order.indexOf(ka);
+    const ib = order.indexOf(kb);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 async function getDataPlansByNetwork(networkId, country = 'NG') {
   const str = String(networkId || '').trim();
   if (!str.startsWith('flw-data:')) return [];
-  const billerCode = str.slice('flw-data:'.length);
-  if (!billerCode) return [];
+  const targetKey = str.slice('flw-data:'.length).toLowerCase();
+  if (!targetKey) return [];
 
   const allData = await getBillersByCategory('data', country);
   return allData
-    .filter((item) => item.billerCode === billerCode && Number(item.fixedAmount || 0) > 0)
+    .filter((item) => {
+      if (Number(item.fixedAmount || 0) <= 0) return false;
+      const inferred = inferDataNetworkKey({
+        biller_name: item.billerName,
+        short_name: item.shortName,
+        name: item.name,
+        biller_code: item.billerCode
+      });
+      return inferred.key === targetKey || String(item.billerCode || '').toLowerCase() === targetKey;
+    })
     .map((item) => ({
       code: item.id,
       name: item.name,
