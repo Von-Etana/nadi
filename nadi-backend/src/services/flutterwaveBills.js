@@ -83,6 +83,15 @@ function formatNigeriaPhone(phone) {
   return digits;
 }
 
+function inferAirtimeNetwork(biller) {
+  const text = `${biller?.short_name || ''} ${biller?.name || ''} ${biller?.biller_name || ''}`.toUpperCase();
+  if (text.includes('MTN')) return { slug: 'mtn', label: 'MTN Nigeria' };
+  if (text.includes('AIRTEL')) return { slug: 'airtel', label: 'Airtel Nigeria' };
+  if (text.includes('GLO')) return { slug: 'glo', label: 'Glo Nigeria' };
+  if (text.includes('9MOBILE') || text.includes('ETISALAT')) return { slug: '9mobile', label: '9mobile Nigeria' };
+  return null;
+}
+
 async function getBillersByCategory(category, country = 'NG') {
   let raw = [];
   if (category === 'electricity') {
@@ -114,10 +123,15 @@ async function getBillersByCategory(category, country = 'NG') {
 
     const fixedAmt = Number(b.amount || 0);
     const fee = Number(b.fee || 0);
+    const rawBillerName = String(b.biller_name || b.name || b.short_name || '').trim();
+    const isGenericLabel = /^(AIRTIME|MOBILEDATA|MOBILE DATA|DATA)$/i.test(rawBillerName);
+    const displayName = isGenericLabel
+      ? (b.short_name || b.name || rawBillerName)
+      : rawBillerName;
 
     normalized.push({
       id: `flw:${b.biller_code}:${b.item_code}`,
-      name: b.biller_name || b.name || b.short_name,
+      name: displayName,
       code: `flw:${b.biller_code}:${b.item_code}`,
       billerCode: b.biller_code,
       itemCode: b.item_code,
@@ -138,22 +152,38 @@ async function getBillersByCategory(category, country = 'NG') {
     });
   }
 
-  // Flutterwave Nigeria Airtime uses a single unified AIRTIME biller (BIL099) for all 4 networks.
-  // Present clean Nigerian network tiles while keeping the underlying billerCode/itemCode intact.
-  if (category === 'airtime' && country.toUpperCase() === 'NG' && normalized.length === 1) {
-    const base = normalized[0];
+  // Flutterwave Nigeria Airtime often returns generic "AIRTIME" biller_name (BIL099) for all networks.
+  // Normalize to the 4 crisp Nigerian networks (MTN, Airtel, Glo, 9mobile) while preserving billerCode/itemCode.
+  if (category === 'airtime' && country.toUpperCase() === 'NG' && normalized.length > 0) {
+    const namedBySlug = new Map();
+    for (const item of normalized) {
+      const inferred = inferAirtimeNetwork({
+        short_name: item.shortName,
+        name: item.name,
+        biller_name: item.billerName
+      });
+      if (inferred && !namedBySlug.has(inferred.slug)) {
+        namedBySlug.set(inferred.slug, { ...item, name: inferred.label });
+      }
+    }
+
+    const base = normalized.find((n) => n.billerCode === 'BIL099') || normalized[0];
     const ngNetworks = [
       { slug: 'mtn', label: 'MTN Nigeria' },
       { slug: 'airtel', label: 'Airtel Nigeria' },
       { slug: 'glo', label: 'Glo Nigeria' },
       { slug: '9mobile', label: '9mobile Nigeria' }
     ];
-    return ngNetworks.map((net) => ({
-      ...base,
-      id: `flw:${base.billerCode}:${base.itemCode}:${net.slug}`,
-      code: `flw:${base.billerCode}:${base.itemCode}:${net.slug}`,
-      name: net.label
-    }));
+
+    return ngNetworks.map((net) => {
+      if (namedBySlug.has(net.slug)) return namedBySlug.get(net.slug);
+      return {
+        ...base,
+        id: `flw:${base.billerCode}:${base.itemCode}:${net.slug}`,
+        code: `flw:${base.billerCode}:${base.itemCode}:${net.slug}`,
+        name: net.label
+      };
+    });
   }
 
   return normalized;
