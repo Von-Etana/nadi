@@ -4,9 +4,14 @@ const logger = require('../utils/logger');
 // Termii configuration (popular Nigerian SMS provider)
 const TERMII_API_KEY = process.env.TERMII_API_KEY;
 const TERMII_BASE_URL = 'https://api.ng.termii.com/api';
+const TERMII_SENDER_ID = (process.env.TERMII_SENDER_ID || 'Kerma').trim();
+const TERMII_CHANNEL = (process.env.TERMII_CHANNEL || 'generic').trim();
 
 // Send SMS via Termii
-const sendTermiiSMS = async ({ to, message, sender = 'Kerma' }) => {
+const sendTermiiSMS = async ({ to, message, sender = TERMII_SENDER_ID }) => {
+  if (!TERMII_API_KEY) {
+    return { success: false, error: 'SMS provider not configured' };
+  }
   try {
     const response = await axios.post(`${TERMII_BASE_URL}/sms/send`, {
       api_key: TERMII_API_KEY,
@@ -14,14 +19,14 @@ const sendTermiiSMS = async ({ to, message, sender = 'Kerma' }) => {
       from: sender,
       sms: message,
       type: 'plain',
-      channel: 'generic'
-    });
+      channel: TERMII_CHANNEL
+    }, { timeout: 10000 });
 
     logger.info(`SMS sent to ${to}: ${response.data.message}`);
     return { success: true, data: response.data };
   } catch (error) {
-    logger.error('Termii SMS error:', error);
-    return { success: false, error: error.message };
+    logger.warn('Termii SMS error:', error.response?.data || error.message);
+    return { success: false, error: error.response?.data?.message || error.message };
   }
 };
 
@@ -50,8 +55,8 @@ const sendTwilioSMS = async ({ to, message }) => {
     logger.info(`SMS sent to ${to}: ${response.data.sid}`);
     return { success: true, data: response.data };
   } catch (error) {
-    logger.error('Twilio SMS error:', error);
-    return { success: false, error: error.message };
+    logger.warn('Twilio SMS error:', error.response?.data || error.message);
+    return { success: false, error: error.response?.data?.message || error.message };
   }
 };
 
