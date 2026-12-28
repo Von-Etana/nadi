@@ -160,6 +160,23 @@ router.get('/providers', auth, async (req, res) => {
     }
 
     if (category === 'airtime' || category === 'data') {
+      // Primary: Flutterwave Bills API (funded from single NGN Flutterwave wallet)
+      if (flutterwaveBills.isConfigured()) {
+        try {
+          const flwList = category === 'data'
+            ? await flutterwaveBills.getDataNetworks('NG')
+            : await flutterwaveBills.getBillersByCategory('airtime', 'NG');
+          if (flwList.length > 0) {
+            return res.json({
+              success: true,
+              providers: flwList
+            });
+          }
+        } catch (flwErr) {
+          logger.warn(`Flutterwave ${category} providers fetch failed, falling back:`, flwErr.message);
+        }
+      }
+
       const operators = await reloadly.getOperators('NG');
       const providersList = operators
         .filter(op => category === 'data'
@@ -498,7 +515,9 @@ router.post('/airtime', auth, [
     }
 
     const { network, phoneNumber, amount, transactionPin } = req.body;
-    if (!/^\d+$/.test(String(network || '').trim())) {
+    const networkStr = String(network || '').trim();
+    const isFlwAirtime = Boolean(flutterwaveBills.parseFlwProviderId(networkStr));
+    if (!isFlwAirtime && !/^\d+$/.test(networkStr)) {
       return res.status(400).json({ success: false, message: 'Invalid network operator ID' });
     }
     const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
@@ -521,8 +540,9 @@ router.post('/airtime', auth, [
       p_description: `Airtime purchase for ${phoneNumber}`,
       p_metadata: {},
       p_details: {
-        operatorId: network,
-        phoneNumber
+        operatorId: networkStr,
+        phoneNumber,
+        provider: isFlwAirtime ? 'flutterwave' : 'reloadly'
       }
     });
 
@@ -537,13 +557,22 @@ router.post('/airtime', auth, [
     const txId = txResult.tx_id;
 
     try {
-      // Process topup via Reloadly
-      await reloadly.sendTopup({
-        operatorId: parseInt(network),
-        amount,
-        phoneNumber,
-        customIdentifier: reference
-      });
+      if (isFlwAirtime) {
+        await flutterwaveBills.payBill({
+          providerId: networkStr,
+          category: 'airtime',
+          customer: flutterwaveBills.formatNigeriaPhone(phoneNumber),
+          amount,
+          reference
+        });
+      } else {
+        await reloadly.sendTopup({
+          operatorId: parseInt(networkStr, 10),
+          amount,
+          phoneNumber,
+          customIdentifier: reference
+        });
+      }
 
       // Update transaction status to completed
       const { error: completionError } = await supabase
@@ -618,15 +647,24 @@ router.post('/airtime', auth, [
 router.get('/data-plans', auth, async (req, res) => {
   try {
     const { network } = req.query;
+    const networkStr = String(network || '').trim();
 
-    if (!network || !/^\d+$/.test(String(network).trim())) {
-      return res.status(400).json({
-        success: false,
-        message: 'Valid numeric network (operator ID) is required'
+    if (networkStr.startsWith('flw-data:')) {
+      const plans = await flutterwaveBills.getDataPlansByNetwork(networkStr, 'NG');
+      return res.json({
+        success: true,
+        plans
       });
     }
 
-    const operator = await reloadly.getOperatorById(network);
+    if (!networkStr || !/^\d+$/.test(networkStr)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid network operator ID is required'
+      });
+    }
+
+    const operator = await reloadly.getOperatorById(networkStr);
     const plans = extractDataPlans(operator).map(({ code, name, price, validity, currency }) => ({
       code,
       name,
@@ -666,7 +704,11 @@ router.post('/data', auth, [
     }
 
     const { network, phoneNumber, planCode, transactionPin } = req.body;
-    if (!/^\d+$/.test(String(network || '').trim())) {
+    const networkStr = String(network || '').trim();
+    const planKey = String(planCode || '').trim();
+    const isFlwData = networkStr.startsWith('flw-data:') || Boolean(flutterwaveBills.parseFlwProviderId(planKey));
+
+    if (!isFlwData && !/^\d+$/.test(networkStr)) {
       return res.status(400).json({ success: false, message: 'Invalid network operator ID' });
     }
     const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);
@@ -678,24 +720,31 @@ router.post('/data', auth, [
       });
     }
 
-    // Get operator details to verify the plan and get its NGN price & provider send amount
-    const operator = await reloadly.getOperatorById(network);
-    const planKey = String(planCode);
-    const availablePlans = extractDataPlans(operator);
-    const selectedPlan = availablePlans.find((p) => String(p.code) === planKey);
+    let amount = 0;
+    let planName = '';
+    let reloadlyPlan = null;
 
-    if (!selectedPlan) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid plan code'
-      });
+    if (isFlwData) {
+      const biller = await flutterwaveBills.findBillerByProviderId(planKey, 'data');
+      if (!biller || !Number(biller.fixedAmount)) {
+        return res.status(400).json({ success: false, message: 'Selected data plan is unavailable' });
+      }
+      amount = Number(biller.fixedAmount);
+      planName = biller.name || `₦${amount.toLocaleString()} Data Plan`;
+    } else {
+      const operator = await reloadly.getOperatorById(networkStr);
+      const availablePlans = extractDataPlans(operator);
+      reloadlyPlan = availablePlans.find((p) => String(p.code) === planKey);
+      if (!reloadlyPlan) {
+        return res.status(400).json({ success: false, message: 'Invalid plan code' });
+      }
+      amount = Number(reloadlyPlan.price);
+      planName = reloadlyPlan.name || `₦${amount.toLocaleString()} Data Plan`;
     }
 
-    const amount = Number(selectedPlan.price);
     if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid plan amount' });
     }
-    const planName = selectedPlan.name || `₦${amount.toLocaleString()} Data Plan`;
     const reference = `DAT-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     // Execute atomic DB wallet debit and transaction insertion
@@ -708,10 +757,11 @@ router.post('/data', auth, [
       p_description: `Data purchase for ${phoneNumber} (${planName})`,
       p_metadata: {},
       p_details: {
-        operatorId: network,
+        operatorId: networkStr,
         phoneNumber,
-        planCode,
-        planName
+        planCode: planKey,
+        planName,
+        provider: isFlwData ? 'flutterwave' : 'reloadly'
       }
     });
 
@@ -726,14 +776,23 @@ router.post('/data', auth, [
     const txId = txResult.tx_id;
 
     try {
-      // Process data purchase using the exact currency mode expected by the operator
-      await reloadly.sendTopup({
-        operatorId: parseInt(network, 10),
-        amount: selectedPlan.sendAmount,
-        useLocalAmount: selectedPlan.useLocalAmount,
-        phoneNumber,
-        customIdentifier: reference
-      });
+      if (isFlwData) {
+        await flutterwaveBills.payBill({
+          providerId: planKey,
+          category: 'data',
+          customer: flutterwaveBills.formatNigeriaPhone(phoneNumber),
+          amount,
+          reference
+        });
+      } else {
+        await reloadly.sendTopup({
+          operatorId: parseInt(networkStr, 10),
+          amount: reloadlyPlan.sendAmount,
+          useLocalAmount: reloadlyPlan.useLocalAmount,
+          phoneNumber,
+          customIdentifier: reference
+        });
+      }
 
       // Update transaction status to completed
       const { error: completionError } = await supabase

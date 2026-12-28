@@ -61,6 +61,25 @@ async function fetchCategories(queryParams = {}) {
   return list;
 }
 
+function inferDataNetworkLabel(biller) {
+  const text = `${biller?.biller_name || ''} ${biller?.short_name || ''} ${biller?.name || ''}`.toUpperCase();
+  if (text.includes('MTN')) return 'MTN Nigeria Data';
+  if (text.includes('AIRTEL')) return 'Airtel Nigeria Data';
+  if (text.includes('GLO')) return 'Glo Nigeria Data';
+  if (text.includes('9MOBILE') || text.includes('ETISALAT')) return '9mobile Nigeria Data';
+  if (text.includes('SPECTRANET')) return 'Spectranet Data';
+  if (text.includes('SMILE')) return 'Smile Data';
+  return biller?.name || biller?.short_name || biller?.biller_name || 'Mobile Data';
+}
+
+function formatNigeriaPhone(phone) {
+  const digits = String(phone || '').replace(/[^\d+]/g, '').trim();
+  if (digits.startsWith('+234')) return digits;
+  if (digits.startsWith('234') && digits.length >= 13) return `+${digits}`;
+  if (digits.startsWith('0') && digits.length === 11) return `+234${digits.slice(1)}`;
+  return digits;
+}
+
 async function getBillersByCategory(category, country = 'NG') {
   let raw = [];
   if (category === 'electricity') {
@@ -72,6 +91,10 @@ async function getBillersByCategory(category, country = 'NG') {
   } else if (category === 'water') {
     const all = await fetchCategories({ country });
     raw = all.filter((b) => /water/i.test(`${b.biller_name || ''} ${b.name || ''} ${b.short_name || ''}`));
+  } else if (category === 'airtime') {
+    raw = await fetchCategories({ airtime: 1, country });
+  } else if (category === 'data') {
+    raw = await fetchCategories({ data_bundle: 1, country });
   } else {
     return [];
   }
@@ -101,11 +124,13 @@ async function getBillersByCategory(category, country = 'NG') {
       serviceType: category === 'electricity' ? inferServiceType(b) : null,
       denominationType: fixedAmt > 0 ? 'FIXED' : 'RANGE',
       fixedAmount: fixedAmt > 0 ? fixedAmt : null,
-      minAmount: fixedAmt > 0 ? fixedAmt : 100,
-      maxAmount: fixedAmt > 0 ? fixedAmt : 500000,
+      minAmount: category === 'airtime' ? 50 : (fixedAmt > 0 ? fixedAmt : 100),
+      maxAmount: category === 'airtime' ? 50000 : (fixedAmt > 0 ? fixedAmt : 500000),
+      suggestedAmounts: category === 'airtime' ? [100, 200, 500, 1000, 2000, 5000] : undefined,
       fee: Number.isFinite(fee) && fee >= 0 ? fee : 0,
       currency: 'NGN',
-      requiresValidation: true,
+      requiresValidation: category !== 'airtime' && category !== 'data',
+      isData: category === 'data',
       source: 'flutterwave'
     });
   }
@@ -113,11 +138,56 @@ async function getBillersByCategory(category, country = 'NG') {
   return normalized;
 }
 
+async function getDataNetworks(country = 'NG') {
+  const raw = await fetchCategories({ data_bundle: 1, country });
+  const byCode = new Map();
+
+  for (const b of raw) {
+    if (!b?.biller_code || !b?.item_code) continue;
+    if (!byCode.has(b.biller_code)) {
+      byCode.set(b.biller_code, {
+        id: `flw-data:${b.biller_code}`,
+        name: inferDataNetworkLabel(b),
+        code: `flw-data:${b.biller_code}`,
+        billerCode: b.biller_code,
+        denominationType: 'FIXED',
+        minAmount: 100,
+        maxAmount: 100000,
+        currency: 'NGN',
+        isData: true,
+        requiresValidation: false,
+        source: 'flutterwave'
+      });
+    }
+  }
+
+  return Array.from(byCode.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function getDataPlansByNetwork(networkId, country = 'NG') {
+  const str = String(networkId || '').trim();
+  if (!str.startsWith('flw-data:')) return [];
+  const billerCode = str.slice('flw-data:'.length);
+  if (!billerCode) return [];
+
+  const allData = await getBillersByCategory('data', country);
+  return allData
+    .filter((item) => item.billerCode === billerCode && Number(item.fixedAmount || 0) > 0)
+    .map((item) => ({
+      code: item.id,
+      name: item.name,
+      price: Number(item.fixedAmount),
+      currency: 'NGN',
+      validity: null
+    }))
+    .sort((a, b) => a.price - b.price);
+}
+
 async function findBillerByProviderId(providerId, category) {
   const parsed = parseFlwProviderId(providerId);
   if (!parsed) return null;
 
-  const categoriesToCheck = category ? [category] : ['electricity', 'cable', 'internet', 'water'];
+  const categoriesToCheck = category ? [category] : ['airtime', 'data', 'electricity', 'cable', 'internet', 'water'];
   for (const cat of categoriesToCheck) {
     try {
       const list = await getBillersByCategory(cat, 'NG');
@@ -245,7 +315,10 @@ async function getBillStatus(reference) {
 module.exports = {
   isConfigured,
   parseFlwProviderId,
+  formatNigeriaPhone,
   getBillersByCategory,
+  getDataNetworks,
+  getDataPlansByNetwork,
   findBillerByProviderId,
   validateCustomer,
   payBill,
