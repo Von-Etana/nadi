@@ -218,57 +218,57 @@ export const AdminLoansPanel = ({ isSuperAdmin }: { isSuperAdmin: boolean }) => 
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 max-w-full min-w-0 overflow-x-hidden">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-xl font-black">Crypto Loan Desk</h3>
-          <p className="text-sm text-slate-500">
+        <div className="min-w-0">
+          <h3 className="text-lg sm:text-xl font-black">Crypto Loan Desk</h3>
+          <p className="text-xs sm:text-sm text-slate-500">
             Configure interest rates, automatic/manual approval, and manage active or pending collateralized loans.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => void loadLoans(statusFilter)} className="gap-1.5">
+        <Button variant="outline" size="sm" onClick={() => void loadLoans(statusFilter)} className="gap-1.5 w-full sm:w-auto shrink-0">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           Refresh Loans
         </Button>
       </div>
 
       {/* KPI Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-slate-500">Pending Approvals</p>
-            <p className="mt-1 text-2xl font-black text-amber-600">{summary.pendingCount}</p>
-            <p className="mt-1 text-xs text-slate-400">Mode: {settings.approvalMode}</p>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
+        <Card className="min-w-0 overflow-hidden">
+          <CardContent className="p-3.5 sm:p-5">
+            <p className="text-xs font-medium text-slate-500 truncate">Pending Approvals</p>
+            <p className="mt-1 text-xl sm:text-2xl font-black text-amber-600">{summary.pendingCount}</p>
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400 truncate">Mode: {settings.approvalMode}</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-slate-500">Active Loan Principal</p>
-            <p className="mt-1 text-2xl font-black">{formatNgn(summary.totalActivePrincipalNgn)}</p>
-            <p className="mt-1 text-xs text-slate-400">{summary.activeCount} active loan(s)</p>
+        <Card className="min-w-0 overflow-hidden">
+          <CardContent className="p-3.5 sm:p-5">
+            <p className="text-xs font-medium text-slate-500 truncate">Active Loan Principal</p>
+            <p className="mt-1 text-lg sm:text-2xl font-black break-words">{formatNgn(summary.totalActivePrincipalNgn)}</p>
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">{summary.activeCount} active loan(s)</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-slate-500">Total Locked Collateral</p>
-            <p className="mt-1 text-2xl font-black text-emerald-700">{formatNgn(summary.totalLockedCollateralNgn)}</p>
-            <p className="mt-1 text-xs text-slate-400">Live market valuation</p>
+        <Card className="min-w-0 overflow-hidden">
+          <CardContent className="p-3.5 sm:p-5">
+            <p className="text-xs font-medium text-slate-500 truncate">Total Locked Collateral</p>
+            <p className="mt-1 text-lg sm:text-2xl font-black text-emerald-700 break-words">{formatNgn(summary.totalLockedCollateralNgn)}</p>
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">Live market valuation</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-slate-500">Margin Call / At Risk</p>
-            <p className="mt-1 text-2xl font-black text-red-600">{summary.atRiskCount}</p>
-            <p className="mt-1 text-xs text-slate-400">≥ {settings.marginCallLtvPercent}% LTV</p>
+        <Card className="min-w-0 overflow-hidden">
+          <CardContent className="p-3.5 sm:p-5">
+            <p className="text-xs font-medium text-slate-500 truncate">Margin Call / At Risk</p>
+            <p className="mt-1 text-xl sm:text-2xl font-black text-red-600">{summary.atRiskCount}</p>
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">≥ {settings.marginCallLtvPercent}% LTV</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-slate-500">Loan Revenue Earned</p>
-            <p className="mt-1 text-2xl font-black text-emerald-700">
+        <Card className="col-span-2 xl:col-span-1 min-w-0 overflow-hidden">
+          <CardContent className="p-3.5 sm:p-5">
+            <p className="text-xs font-medium text-slate-500 truncate">Loan Revenue Earned</p>
+            <p className="mt-1 text-lg sm:text-2xl font-black text-emerald-700 break-words">
               {formatNgn(summary.totalInterestEarnedNgn + summary.totalLiquidationFeesNgn)}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">
               Repayment rate: {summary.repaymentRatePercent}%
             </p>
           </CardContent>
@@ -276,22 +276,22 @@ export const AdminLoansPanel = ({ isSuperAdmin }: { isSuperAdmin: boolean }) => 
       </div>
 
       {/* Settings Card */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
+      <Card className="min-w-0 overflow-hidden">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between space-y-0 p-4 sm:p-6 pb-4">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Settings className="h-4 w-4 text-[#ea580c]" />
+            <Settings className="h-4 w-4 text-[#ea580c] shrink-0" />
             Loan Policy & Risk Parameters
           </CardTitle>
           <Button
             size="sm"
             disabled={!isSuperAdmin || savingSettings}
             onClick={handleSaveSettings}
-            className="bg-[#ea580c] hover:bg-[#c2410c] text-white"
+            className="w-full sm:w-auto bg-[#ea580c] hover:bg-[#c2410c] text-white"
           >
             {savingSettings ? 'Saving...' : isSuperAdmin ? 'Save Loan Settings' : 'Super Admin Only'}
           </Button>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <CardContent className="grid gap-4 p-4 sm:p-6 pt-0 sm:pt-0 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1.5">
             <Label className="text-xs">Approval Mode</Label>
             <Select
@@ -464,14 +464,14 @@ export const AdminLoansPanel = ({ isSuperAdmin }: { isSuperAdmin: boolean }) => 
       </Card>
 
       {/* Loans Table */}
-      <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <Card className="min-w-0 overflow-hidden">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 sm:p-6">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Landmark className="h-4 w-4 text-[#ea580c]" />
+            <Landmark className="h-4 w-4 text-[#ea580c] shrink-0" />
             All Crypto Loans
           </CardTitle>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-[180px]"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-full sm:w-[180px]"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Statuses</SelectItem>
               <SelectItem value="pending_approval">Pending Approval</SelectItem>
@@ -484,8 +484,9 @@ export const AdminLoansPanel = ({ isSuperAdmin }: { isSuperAdmin: boolean }) => 
             </SelectContent>
           </Select>
         </CardHeader>
-        <CardContent>
-          <Table>
+        <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+          <div className="w-full overflow-x-auto">
+            <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Reference</TableHead>
@@ -611,12 +612,13 @@ export const AdminLoansPanel = ({ isSuperAdmin }: { isSuperAdmin: boolean }) => 
               )}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
 
       {/* Confirm Action Dialog */}
       <Dialog open={Boolean(actionLoan && actionType)} onOpenChange={(open) => !open && setActionLoan(null)}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="capitalize">
               {actionType} Loan {actionLoan?.reference}

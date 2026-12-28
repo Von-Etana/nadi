@@ -293,15 +293,16 @@ export const AdminCustomerDetailView = ({
   const va = w?.virtual_account || null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 max-w-full min-w-0 overflow-x-hidden">
       {/* Top Action Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-4 min-w-0">
-          <Button variant="outline" size="sm" onClick={onBack} className="shrink-0">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 sm:flex-row sm:items-center sm:justify-between min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 min-w-0">
+          <Button variant="outline" size="sm" onClick={onBack} className="w-fit shrink-0">
             <ArrowLeft className="h-4 w-4 mr-1" />
             Back to Users
           </Button>
-          <div className="h-12 w-12 rounded-full bg-gradient-primary overflow-hidden flex items-center justify-center text-white shrink-0 border-2 border-orange-100">
+          <div className="flex items-center gap-3 min-w-0">
+          <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-gradient-primary overflow-hidden flex items-center justify-center text-white shrink-0 border-2 border-orange-100">
             {u?.avatar ? (
               <img src={u.avatar} alt={u.first_name || 'Customer'} className="h-full w-full object-cover" />
             ) : (
@@ -309,8 +310,8 @@ export const AdminCustomerDetailView = ({
             )}
           </div>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-lg font-black text-slate-900 truncate">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <h3 className="text-base sm:text-lg font-black text-slate-900 truncate">
                 {`${u?.first_name || ''} ${u?.last_name || ''}`.trim() || u?.email}
               </h3>
               <Badge variant="outline" className={u?.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}>
@@ -323,9 +324,10 @@ export const AdminCustomerDetailView = ({
                 BVN: {u?.bvn_verified ? `Verified ••••${u?.bvn_last4 || ''}` : u?.has_bvn ? `On file ••••${u?.bvn_last4 || ''}` : 'Not submitted'}
               </Badge>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 truncate">
+            <p className="text-xs text-slate-500 mt-0.5 break-all sm:truncate">
               {u?.email} · {u?.phone || 'No phone'} · Ref: <span className="font-mono">{u?.referral_code || 'N/A'}</span> · Joined {formatDate(u?.created_at)}
             </p>
+          </div>
           </div>
         </div>
         <Button variant="outline" size="sm" onClick={() => void fetchDetail()} disabled={loading} className="shrink-0">
@@ -336,7 +338,7 @@ export const AdminCustomerDetailView = ({
 
       {/* 4 Financial & Wallet KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Naira Wallet Balance</span>
@@ -350,7 +352,7 @@ export const AdminCustomerDetailView = ({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Dedicated Virtual Account</span>
@@ -386,7 +388,7 @@ export const AdminCustomerDetailView = ({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Crypto Holdings</span>
@@ -410,7 +412,7 @@ export const AdminCustomerDetailView = ({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Security &amp; Loans</span>
@@ -438,7 +440,7 @@ export const AdminCustomerDetailView = ({
       <div className="grid gap-6 xl:grid-cols-12">
         {/* Left Column: Profile, Controls, KYC Docs & Security */}
         <div className="space-y-6 xl:col-span-5">
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <CardHeader>
               <CardTitle className="text-base">Profile, KYC &amp; Wallet Controls</CardTitle>
             </CardHeader>
@@ -547,7 +549,7 @@ export const AdminCustomerDetailView = ({
           </Card>
 
           {/* KYC Documents */}
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
                 <FileText className="h-4 w-4 text-[#ea580c]" />
@@ -583,7 +585,7 @@ export const AdminCustomerDetailView = ({
           </Card>
 
           {/* Security & Direct Notification */}
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
                 <Bell className="h-4 w-4 text-[#ea580c]" />
@@ -626,7 +628,7 @@ export const AdminCustomerDetailView = ({
         {/* Right Column: Wallet Credit/Debit, Crypto Loans, Transactions */}
         <div className="space-y-6 xl:col-span-7">
           {/* Super Admin Wallet Credit / Debit */}
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <CardHeader>
               <CardTitle className="text-base flex items-center justify-between">
                 <span className="flex items-center gap-2">
@@ -686,7 +688,7 @@ export const AdminCustomerDetailView = ({
           </Card>
 
           {/* Customer Crypto Loans */}
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
                 <Landmark className="h-4 w-4 text-[#ea580c]" />
@@ -734,7 +736,7 @@ export const AdminCustomerDetailView = ({
           </Card>
 
           {/* Recent Transactions */}
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <CardHeader>
               <CardTitle className="text-base">Recent Transactions ({transactions.length})</CardTitle>
             </CardHeader>

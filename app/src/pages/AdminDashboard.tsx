@@ -688,7 +688,7 @@ const AdminDashboard = () => {
       setActionLoading(true);
       const res = await adminApi.replySupportTicket(selectedTicket.id, {
         message: supportReply.trim(),
-        status: 'waiting_customer',
+        status: selectedTicket.category === 'chat' ? 'open' : 'waiting_customer',
         assignedTo: selectedTicket.assigned_to || user?.email || user?.id
       });
       if (res.error || !res.data?.success) {
@@ -902,57 +902,59 @@ const AdminDashboard = () => {
   };
 
   const renderOperationsTable = (rows: OperationOrder[]) => (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Module</TableHead>
-          <TableHead>Customer</TableHead>
-          <TableHead>Reference</TableHead>
-          <TableHead>Amount</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Updated</TableHead>
-          <TableHead className="text-right">Actions</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((order) => (
-          <TableRow key={`${order.module}-${order.id}`}>
-            <TableCell>
-              <div className="font-semibold text-slate-900">{order.type}</div>
-              <div className="text-xs text-slate-500">{order.module}</div>
-            </TableCell>
-            <TableCell>{userName(order.user)}</TableCell>
-            <TableCell className="font-mono text-xs">{rawValue(order.raw, 'order_number') || rawValue(order.raw, 'reference') || order.id}</TableCell>
-            <TableCell>{formatCurrency(order.amount)}</TableCell>
-            <TableCell><Badge className={statusClass(order.status)}>{order.status}</Badge></TableCell>
-            <TableCell>{formatDate(order.created_at)}</TableCell>
-            <TableCell className="space-x-2 text-right">
-              <Button size="sm" variant="outline" onClick={() => setSelectedOrder(order)}>View</Button>
-              {order.module === 'logistics' && (
-                <Button size="sm" onClick={() => openStatusDialog(order.raw, 'logistics')}>Update</Button>
-              )}
-              {order.module === 'fuel' && (
-                <Button size="sm" onClick={() => openStatusDialog(order.raw, 'fuel')}>Update</Button>
-              )}
-            </TableCell>
+    <div className="w-full overflow-x-auto">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="whitespace-nowrap">Module</TableHead>
+            <TableHead className="whitespace-nowrap">Customer</TableHead>
+            <TableHead className="whitespace-nowrap">Reference</TableHead>
+            <TableHead className="whitespace-nowrap">Amount</TableHead>
+            <TableHead className="whitespace-nowrap">Status</TableHead>
+            <TableHead className="whitespace-nowrap">Updated</TableHead>
+            <TableHead className="text-right whitespace-nowrap">Actions</TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {rows.map((order) => (
+            <TableRow key={`${order.module}-${order.id}`}>
+              <TableCell className="whitespace-nowrap">
+                <div className="font-semibold text-slate-900">{order.type}</div>
+                <div className="text-xs text-slate-500">{order.module}</div>
+              </TableCell>
+              <TableCell className="whitespace-nowrap">{userName(order.user)}</TableCell>
+              <TableCell className="font-mono text-xs whitespace-nowrap">{rawValue(order.raw, 'order_number') || rawValue(order.raw, 'reference') || order.id}</TableCell>
+              <TableCell className="whitespace-nowrap">{formatCurrency(order.amount)}</TableCell>
+              <TableCell className="whitespace-nowrap"><Badge className={statusClass(order.status)}>{order.status}</Badge></TableCell>
+              <TableCell className="whitespace-nowrap text-xs">{formatDate(order.created_at)}</TableCell>
+              <TableCell className="space-x-2 text-right whitespace-nowrap">
+                <Button size="sm" variant="outline" onClick={() => setSelectedOrder(order)}>View</Button>
+                {order.module === 'logistics' && (
+                  <Button size="sm" onClick={() => openStatusDialog(order.raw, 'logistics')}>Update</Button>
+                )}
+                {order.module === 'fuel' && (
+                  <Button size="sm" onClick={() => openStatusDialog(order.raw, 'fuel')}>Update</Button>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 
   const queuePanel = (
     <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
-      <Card>
-        <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <CardTitle>Operations Queue</CardTitle>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative">
+      <Card className="min-w-0 overflow-hidden">
+        <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between p-4 sm:p-6">
+          <CardTitle className="text-base sm:text-lg">Operations Queue</CardTitle>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            <div className="relative w-full sm:w-auto">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers or refs" className="pl-9 sm:w-64" />
+              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers or refs" className="w-full pl-9 sm:w-56" />
             </div>
             <Select value={operationFilter} onValueChange={(value) => setOperationFilter(value as 'all' | ManualModule)}>
-              <SelectTrigger className="sm:w-44"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="w-full sm:w-40"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All modules</SelectItem>
                 <SelectItem value="giftcards">Gift Cards</SelectItem>
@@ -960,18 +962,18 @@ const AdminDashboard = () => {
                 <SelectItem value="fuel">Fuel & Gas</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={handleExportOperations}>
+            <Button variant="outline" onClick={handleExportOperations} className="w-full sm:w-auto">
               <Download className="h-4 w-4" />
               Export CSV
             </Button>
           </div>
         </CardHeader>
-        <CardContent>{renderOperationsTable(filteredOrders.slice(0, activeTab === 'dashboard' ? 8 : filteredOrders.length))}</CardContent>
+        <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">{renderOperationsTable(filteredOrders.slice(0, activeTab === 'dashboard' ? 8 : filteredOrders.length))}</CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>Live Workload</CardTitle></CardHeader>
-        <CardContent className="space-y-5">
+      <Card className="min-w-0 overflow-hidden">
+        <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Live Workload</CardTitle></CardHeader>
+        <CardContent className="space-y-5 p-4 sm:p-6 pt-0 sm:pt-0">
           {[
             { label: 'Gift card reviews', value: pendingGiftCards, total: Math.max(giftCardSales.length, 1) },
             { label: 'Delivery in progress', value: activeDeliveryOrders, total: Math.max(deliveryOrders.length, 1) },
@@ -1071,8 +1073,57 @@ const AdminDashboard = () => {
         </div>
       )}
 
-      <main className="min-w-0 lg:ml-72">
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 sm:px-5 py-3 sm:py-4 backdrop-blur">
+      {/* Mobile Bottom Navigation Bar (4 minimal slots: Overview, Users, Support, Menu) */}
+      <nav
+        aria-label="Admin mobile quick navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-slate-200 z-40 px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-2px_10px_rgba(0,0,0,0.05)]"
+      >
+        <div className="grid grid-cols-4 gap-1">
+          {([
+            { id: 'dashboard' as AdminTab, label: 'Overview', icon: LayoutDashboard },
+            { id: 'users' as AdminTab, label: 'Users', icon: Users },
+            { id: 'support' as AdminTab, label: 'Support', icon: Headphones, badge: openSupportCount },
+          ]).map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileNavOpen(false);
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+                  isActive ? 'text-[#ea580c] bg-orange-50 font-semibold' : 'text-slate-500'
+                }`}
+              >
+                <item.icon className="w-5 h-5" />
+                <span className="text-[11px] leading-tight truncate">{item.label}</span>
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span className="absolute top-0.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-[#ea580c] text-white text-[10px] font-bold flex items-center justify-center">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+              mobileNavOpen || !(['dashboard', 'users', 'support'] as AdminTab[]).includes(activeTab)
+                ? 'text-[#ea580c] bg-orange-50 font-semibold'
+                : 'text-slate-500'
+            }`}
+          >
+            <Menu className="w-5 h-5" />
+            <span className="text-[11px] leading-tight">Menu</span>
+          </button>
+        </div>
+      </nav>
+
+      <main className="w-full max-w-full min-w-0 lg:ml-72 lg:w-auto pb-24 lg:pb-6 overflow-x-hidden">
+        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-3 sm:px-5 py-3 sm:py-4 backdrop-blur">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -1084,8 +1135,8 @@ const AdminDashboard = () => {
                 <Menu className="h-5 w-5" />
               </button>
               <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-black capitalize truncate">{activeTab === 'fuel' ? 'Fuel & Gas' : activeTab === 'loans' ? 'Crypto Loans' : activeTab}</h2>
-                <p className="text-xs sm:text-sm text-slate-500 truncate">{user?.email || 'Admin user'} · {user?.role || 'admin'}</p>
+                <h2 className="text-base sm:text-xl font-black capitalize truncate">{activeTab === 'fuel' ? 'Fuel & Gas' : activeTab === 'loans' ? 'Crypto Loans' : activeTab}</h2>
+                <p className="text-[11px] sm:text-sm text-slate-500 truncate">{user?.email || 'Admin user'} · {user?.role || 'admin'}</p>
               </div>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -1101,20 +1152,20 @@ const AdminDashboard = () => {
           </div>
         </header>
 
-        <div className="flex gap-2 overflow-x-auto no-scrollbar border-b border-slate-200 bg-white px-4 py-2 lg:hidden">
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar border-b border-slate-200 bg-white px-3 py-2 lg:hidden">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold shrink-0 ${activeTab === tab.id ? 'bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-600'}`}
+              className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold shrink-0 ${activeTab === tab.id ? 'bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-600'}`}
             >
               {tab.label}
             </button>
           ))}
         </div>
 
-        <section className="space-y-5 p-4 sm:p-5">
+        <section className="space-y-4 sm:space-y-5 p-3 sm:p-5 max-w-full min-w-0 overflow-x-hidden">
           {loading ? (
             <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-slate-200 bg-white">
               <Loader2 className="h-8 w-8 animate-spin text-[#ea580c]" />
@@ -1122,20 +1173,20 @@ const AdminDashboard = () => {
           ) : (
             <>
               {activeTab === 'dashboard' && (
-                <div className="space-y-5">
-                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                <div className="space-y-4 sm:space-y-5 min-w-0">
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
                     {summaryCards.map((item) => {
                       const Icon = item.icon;
                       return (
-                        <Card key={item.label}>
-                          <CardContent className="flex items-center justify-between p-5">
-                            <div>
-                              <p className="text-sm text-slate-500">{item.label}</p>
-                              <p className="mt-1 text-2xl font-black">{item.value}</p>
-                              <p className="mt-1 text-xs text-slate-500">{item.detail}</p>
+                        <Card key={item.label} className="min-w-0 overflow-hidden">
+                          <CardContent className="flex items-start justify-between gap-2 p-3.5 sm:p-5">
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm text-slate-500 truncate">{item.label}</p>
+                              <p className="mt-1 text-lg sm:text-2xl font-black break-words">{item.value}</p>
+                              <p className="mt-1 text-[11px] sm:text-xs text-slate-500 line-clamp-2">{item.detail}</p>
                             </div>
-                            <div className="rounded-lg bg-orange-50 p-3 text-[#ea580c]">
-                              <Icon className="h-6 w-6" />
+                            <div className="rounded-lg bg-orange-50 p-2 sm:p-3 text-[#ea580c] shrink-0">
+                              <Icon className="h-4 w-4 sm:h-6 sm:w-6" />
                             </div>
                           </CardContent>
                         </Card>
@@ -1144,23 +1195,23 @@ const AdminDashboard = () => {
                   </div>
                   {queuePanel}
                   <div className="grid gap-4 xl:grid-cols-2">
-                    <Card>
-                      <CardHeader><CardTitle>Support Needing Attention</CardTitle></CardHeader>
-                      <CardContent className="space-y-3">
+                    <Card className="min-w-0 overflow-hidden">
+                      <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Support Needing Attention</CardTitle></CardHeader>
+                      <CardContent className="space-y-2.5 p-4 sm:p-6 pt-0 sm:pt-0">
                         {supportTickets.slice(0, 5).map((ticket) => (
-                          <button key={ticket.id} type="button" onClick={() => setSelectedTicket(ticket)} className="flex w-full items-center justify-between rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50">
-                            <span>
-                              <span className="block font-semibold">{ticket.subject}</span>
-                              <span className="text-xs text-slate-500">{ticket.reference} · {userName(ticket.user)}</span>
+                          <button key={ticket.id} type="button" onClick={() => setSelectedTicket(ticket)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50 min-w-0">
+                            <span className="min-w-0">
+                              <span className="block font-semibold text-sm truncate">{ticket.subject}</span>
+                              <span className="block text-xs text-slate-500 truncate">{ticket.reference} · {userName(ticket.user)}</span>
                             </span>
-                            <Badge className={priorityClass(ticket.priority)}>{ticket.priority}</Badge>
+                            <Badge className={`${priorityClass(ticket.priority)} shrink-0`}>{ticket.priority}</Badge>
                           </button>
                         ))}
                       </CardContent>
                     </Card>
-                    <Card>
-                      <CardHeader><CardTitle>Control Flags</CardTitle></CardHeader>
-                      <CardContent className="space-y-4">
+                    <Card className="min-w-0 overflow-hidden">
+                      <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Control Flags</CardTitle></CardHeader>
+                      <CardContent className="space-y-4 p-4 sm:p-6 pt-0 sm:pt-0">
                         <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
                           <div>
                             <p className="font-semibold">Registration</p>
@@ -1191,13 +1242,13 @@ const AdminDashboard = () => {
               {activeTab === 'operations' && queuePanel}
 
               {activeTab === 'support' && (
-                <Card>
-                  <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                    <CardTitle>Customer Support Console</CardTitle>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ticket, issue, customer" className="sm:w-64" />
+                <Card className="min-w-0 overflow-hidden">
+                  <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between p-4 sm:p-6">
+                    <CardTitle className="text-base sm:text-lg">Customer Support Console</CardTitle>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ticket, issue, customer" className="w-full sm:w-60" />
                       <Select value={supportCategoryFilter} onValueChange={(v) => setSupportCategoryFilter(v as 'all' | 'chat' | 'ticket')}>
-                        <SelectTrigger className="sm:w-40"><SelectValue /></SelectTrigger>
+                        <SelectTrigger className="w-full sm:w-40"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="all">All channels</SelectItem>
                           <SelectItem value="chat">Live Chat</SelectItem>
@@ -1205,7 +1256,7 @@ const AdminDashboard = () => {
                         </SelectContent>
                       </Select>
                       <Select value={supportFilter} onValueChange={setSupportFilter}>
-                        <SelectTrigger className="sm:w-48"><SelectValue /></SelectTrigger>
+                        <SelectTrigger className="w-full sm:w-44"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="all">All tickets</SelectItem>
                           <SelectItem value="open">Open</SelectItem>
@@ -1217,60 +1268,64 @@ const AdminDashboard = () => {
                       </Select>
                     </div>
                   </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader><TableRow><TableHead>Ticket</TableHead><TableHead>Customer</TableHead><TableHead>Priority</TableHead><TableHead>Status</TableHead><TableHead>Owner</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
-                      <TableBody>
-                        {filteredTickets.map((ticket) => (
-                          <TableRow key={ticket.id}>
-                            <TableCell><div className="font-semibold">{ticket.subject}</div><div className="text-xs text-slate-500">{ticket.reference} · {ticket.category}</div></TableCell>
-                            <TableCell>{userName(ticket.user)}</TableCell>
-                            <TableCell><Badge className={priorityClass(ticket.priority)}>{ticket.priority}</Badge></TableCell>
-                            <TableCell><Badge className={statusClass(ticket.status)}>{ticket.status}</Badge></TableCell>
-                            <TableCell>{ticket.assigned_to || 'Unassigned'}</TableCell>
-                            <TableCell className="text-right"><Button size="sm" onClick={() => { setSelectedTicket(ticket); setSupportNote(ticket.admin_notes || ''); }}>Open</Button></TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                  <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+                    <div className="w-full overflow-x-auto">
+                      <Table>
+                        <TableHeader><TableRow><TableHead>Ticket</TableHead><TableHead>Customer</TableHead><TableHead>Priority</TableHead><TableHead>Status</TableHead><TableHead>Owner</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
+                        <TableBody>
+                          {filteredTickets.map((ticket) => (
+                            <TableRow key={ticket.id}>
+                              <TableCell className="min-w-[180px]"><div className="font-semibold">{ticket.subject}</div><div className="text-xs text-slate-500">{ticket.reference} · {ticket.category}</div></TableCell>
+                              <TableCell className="whitespace-nowrap">{userName(ticket.user)}</TableCell>
+                              <TableCell className="whitespace-nowrap"><Badge className={priorityClass(ticket.priority)}>{ticket.priority}</Badge></TableCell>
+                              <TableCell className="whitespace-nowrap"><Badge className={statusClass(ticket.status)}>{ticket.status}</Badge></TableCell>
+                              <TableCell className="whitespace-nowrap">{ticket.assigned_to || 'Unassigned'}</TableCell>
+                              <TableCell className="text-right whitespace-nowrap"><Button size="sm" onClick={() => { setSelectedTicket(ticket); setSupportNote(ticket.admin_notes || ''); }}>Open</Button></TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   </CardContent>
                 </Card>
               )}
 
               {activeTab === 'giftcards' && (
-                <Card>
-                  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <CardTitle>Gift Card Sell Reviews</CardTitle>
-                    <Button onClick={() => setCreateDialog('giftcard')}><Plus className="h-4 w-4" />Assist Trade</Button>
+                <Card className="min-w-0 overflow-hidden">
+                  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 sm:p-6">
+                    <CardTitle className="text-base sm:text-lg">Gift Card Sell Reviews</CardTitle>
+                    <Button onClick={() => setCreateDialog('giftcard')} className="w-full sm:w-auto"><Plus className="h-4 w-4" />Assist Trade</Button>
                   </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead>Card</TableHead><TableHead>Payout</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
-                      <TableBody>
-                        {giftCardSales.map((sale) => (
-                          <TableRow key={String(sale.id)}>
-                            <TableCell>{userName(sale.user as UserSummary)}</TableCell>
-                            <TableCell>{String(sale.card_currency || '')} {String(sale.card_value || '')} {String(sale.card_type || '')}</TableCell>
-                            <TableCell>{formatCurrency(Number(sale.payout_amount || 0))}</TableCell>
-                            <TableCell><Badge className={statusClass(String(sale.status))}>{String(sale.status)}</Badge></TableCell>
-                            <TableCell className="space-x-2 text-right">
-                              <Button size="sm" variant="outline" onClick={() => setSelectedGiftCardSale(sale)}>
-                                <Eye className="h-4 w-4" />Inspect
-                              </Button>
-                              <Button size="sm" disabled={actionLoading || sale.status !== 'pending_review'} onClick={() => handleGiftCardDecision(String(sale.id), 'approve')}><CheckCircle className="h-4 w-4" />Approve</Button>
-                              <Button size="sm" variant="destructive" disabled={actionLoading || sale.status !== 'pending_review'} onClick={() => handleGiftCardDecision(String(sale.id), 'reject')}><XCircle className="h-4 w-4" />Reject</Button>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                  <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+                    <div className="w-full overflow-x-auto">
+                      <Table>
+                        <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead>Card</TableHead><TableHead>Payout</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+                        <TableBody>
+                          {giftCardSales.map((sale) => (
+                            <TableRow key={String(sale.id)}>
+                              <TableCell className="whitespace-nowrap">{userName(sale.user as UserSummary)}</TableCell>
+                              <TableCell className="whitespace-nowrap">{String(sale.card_currency || '')} {String(sale.card_value || '')} {String(sale.card_type || '')}</TableCell>
+                              <TableCell className="whitespace-nowrap">{formatCurrency(Number(sale.payout_amount || 0))}</TableCell>
+                              <TableCell className="whitespace-nowrap"><Badge className={statusClass(String(sale.status))}>{String(sale.status)}</Badge></TableCell>
+                              <TableCell className="space-x-2 text-right whitespace-nowrap">
+                                <Button size="sm" variant="outline" onClick={() => setSelectedGiftCardSale(sale)}>
+                                  <Eye className="h-4 w-4" />Inspect
+                                </Button>
+                                <Button size="sm" disabled={actionLoading || sale.status !== 'pending_review'} onClick={() => handleGiftCardDecision(String(sale.id), 'approve')}><CheckCircle className="h-4 w-4" />Approve</Button>
+                                <Button size="sm" variant="destructive" disabled={actionLoading || sale.status !== 'pending_review'} onClick={() => handleGiftCardDecision(String(sale.id), 'reject')}><XCircle className="h-4 w-4" />Reject</Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   </CardContent>
                 </Card>
               )}
 
               {activeTab === 'delivery' && (
-                <div className="space-y-4">
-                  <div className="grid gap-4 md:grid-cols-5">
+                <div className="space-y-4 min-w-0">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 sm:gap-4">
                     {[
                       { label: 'Pending', value: deliveryOrders.filter((order) => ['pending', 'order_created'].includes(order.status)).length },
                       { label: 'Accepted', value: deliveryOrders.filter((order) => order.status === 'accepted').length },
@@ -1365,8 +1420,8 @@ const AdminDashboard = () => {
               )}
 
               {activeTab === 'fuel' && (
-                <div className="space-y-4">
-                  <div className="grid gap-4 md:grid-cols-4">
+                <div className="space-y-4 min-w-0">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
                     {[
                       { label: 'Pending', value: fuelOrders.filter((order) => order.status === 'pending').length },
                       { label: 'Accepted', value: fuelOrders.filter((order) => order.status === 'accepted').length },
@@ -1477,13 +1532,13 @@ const AdminDashboard = () => {
               )}
 
               {activeTab === 'users' && !selectedCustomerId && (
-                <Card>
-                  <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                    <CardTitle>Customer Management & Wallets</CardTitle>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers by name, email, phone..." className="sm:w-72" />
+                <Card className="min-w-0 overflow-hidden">
+                  <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between p-4 sm:p-6">
+                    <CardTitle className="text-base sm:text-lg">Customer Management & Wallets</CardTitle>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers by name, email, phone..." className="w-full sm:w-64" />
                       <Select value={userFilter} onValueChange={setUserFilter}>
-                        <SelectTrigger className="sm:w-44"><SelectValue /></SelectTrigger>
+                        <SelectTrigger className="w-full sm:w-44"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="all">All users</SelectItem>
                           <SelectItem value="active">Active</SelectItem>
@@ -1491,164 +1546,174 @@ const AdminDashboard = () => {
                           <SelectItem value="kyc_pending">KYC pending</SelectItem>
                         </SelectContent>
                       </Select>
-                      <Button variant="outline" onClick={loadAdminData} disabled={loading}><RefreshCw className="h-4 w-4" />Refresh</Button>
-                      <Button variant="outline" onClick={handleExportUsers}><Download className="h-4 w-4" />Export CSV</Button>
+                      <div className="grid grid-cols-2 sm:flex gap-2">
+                        <Button variant="outline" onClick={loadAdminData} disabled={loading} className="w-full sm:w-auto"><RefreshCw className="h-4 w-4" />Refresh</Button>
+                        <Button variant="outline" onClick={handleExportUsers} className="w-full sm:w-auto"><Download className="h-4 w-4" />Export CSV</Button>
+                      </div>
                     </div>
                   </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Customer</TableHead>
-                          <TableHead>Contact</TableHead>
-                          <TableHead>Role</TableHead>
-                          <TableHead>KYC Status</TableHead>
-                          <TableHead>Account Status</TableHead>
-                          <TableHead>Joined</TableHead>
-                          <TableHead className="text-right">Actions</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {filteredUsers.map((row) => (
-                          <TableRow key={row.id}>
-                            <TableCell>
-                              <div className="font-semibold text-slate-900">{userName(row)}</div>
-                              <div className="text-xs text-slate-500 font-mono">ID: {row.id.substring(0, 8)}...</div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="text-sm">{row.email}</div>
-                              <div className="text-xs text-slate-500">{row.phone || 'No phone'}</div>
-                            </TableCell>
-                            <TableCell>
-                              <Select value={row.role || 'user'} onValueChange={(role) => handleUserUpdate(row, { role })}>
-                                <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="user">User</SelectItem>
-                                  <SelectItem value="driver">Driver</SelectItem>
-                                  <SelectItem value="admin">Admin</SelectItem>
-                                  <SelectItem value="super_admin">Super Admin</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </TableCell>
-                            <TableCell>
-                              <Select value={row.kyc_status || 'pending'} onValueChange={(kycStatus) => handleUserUpdate(row, { kycStatus })}>
-                                <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="pending">Pending</SelectItem>
-                                  <SelectItem value="in_review">In review</SelectItem>
-                                  <SelectItem value="verified">Verified</SelectItem>
-                                  <SelectItem value="rejected">Rejected</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </TableCell>
-                            <TableCell>
-                              <Badge className={row.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}>
-                                {row.is_active ? 'Active' : 'Suspended'}
-                              </Badge>
-                            </TableCell>
-                            <TableCell>{formatDate(row.created_at)}</TableCell>
-                            <TableCell className="space-x-2 text-right">
-                              <Button size="sm" onClick={() => setSelectedCustomerId(row.id)}>
-                                <Eye className="h-4 w-4" />
-                                Manage
-                              </Button>
-                              <Button size="sm" variant={row.is_active ? 'destructive' : 'outline'} disabled={actionLoading} onClick={() => handleUserUpdate(row, { isActive: !row.is_active })}>
-                                {row.is_active ? 'Suspend' : 'Activate'}
-                              </Button>
-                            </TableCell>
+                  <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+                    <div className="w-full overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Customer</TableHead>
+                            <TableHead>Contact</TableHead>
+                            <TableHead>Role</TableHead>
+                            <TableHead>KYC Status</TableHead>
+                            <TableHead>Account Status</TableHead>
+                            <TableHead>Joined</TableHead>
+                            <TableHead className="text-right">Actions</TableHead>
                           </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredUsers.map((row) => (
+                            <TableRow key={row.id}>
+                              <TableCell className="whitespace-nowrap">
+                                <div className="font-semibold text-slate-900">{userName(row)}</div>
+                                <div className="text-xs text-slate-500 font-mono">ID: {row.id.substring(0, 8)}...</div>
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <div className="text-sm">{row.email}</div>
+                                <div className="text-xs text-slate-500">{row.phone || 'No phone'}</div>
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <Select value={row.role || 'user'} onValueChange={(role) => handleUserUpdate(row, { role })}>
+                                  <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="user">User</SelectItem>
+                                    <SelectItem value="driver">Driver</SelectItem>
+                                    <SelectItem value="admin">Admin</SelectItem>
+                                    <SelectItem value="super_admin">Super Admin</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <Select value={row.kyc_status || 'pending'} onValueChange={(kycStatus) => handleUserUpdate(row, { kycStatus })}>
+                                  <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="pending">Pending</SelectItem>
+                                    <SelectItem value="in_review">In review</SelectItem>
+                                    <SelectItem value="verified">Verified</SelectItem>
+                                    <SelectItem value="rejected">Rejected</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <Badge className={row.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}>
+                                  {row.is_active ? 'Active' : 'Suspended'}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap text-xs">{formatDate(row.created_at)}</TableCell>
+                              <TableCell className="space-x-2 text-right whitespace-nowrap">
+                                <Button size="sm" onClick={() => setSelectedCustomerId(row.id)}>
+                                  <Eye className="h-4 w-4" />
+                                  Manage
+                                </Button>
+                                <Button size="sm" variant={row.is_active ? 'destructive' : 'outline'} disabled={actionLoading} onClick={() => handleUserUpdate(row, { isActive: !row.is_active })}>
+                                  {row.is_active ? 'Suspend' : 'Activate'}
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   </CardContent>
                 </Card>
               )}
 
               {activeTab === 'transactions' && (
-                <Card>
-                  <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                <Card className="min-w-0 overflow-hidden">
+                  <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between p-4 sm:p-6">
                     <div>
-                      <CardTitle>Transactions & Settlements</CardTitle>
+                      <CardTitle className="text-base sm:text-lg">Transactions & Settlements</CardTitle>
                       <p className="text-xs text-slate-500 mt-1">Audit customer fundings, debits, orders, and settlements</p>
                     </div>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ref or description..." className="sm:w-60" />
-                      <Select value={txCategoryFilter} onValueChange={setTxCategoryFilter}>
-                        <SelectTrigger className="sm:w-36"><SelectValue placeholder="Category" /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">All categories</SelectItem>
-                          <SelectItem value="wallet">Wallet</SelectItem>
-                          <SelectItem value="crypto">Crypto</SelectItem>
-                          <SelectItem value="fuel">Fuel & Gas</SelectItem>
-                          <SelectItem value="logistics">Logistics</SelectItem>
-                          <SelectItem value="giftcard">Gift Cards</SelectItem>
-                          <SelectItem value="utility">Utilities</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Select value={txStatusFilter} onValueChange={setTxStatusFilter}>
-                        <SelectTrigger className="sm:w-36"><SelectValue placeholder="Status" /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">All statuses</SelectItem>
-                          <SelectItem value="completed">Completed</SelectItem>
-                          <SelectItem value="pending">Pending</SelectItem>
-                          <SelectItem value="failed">Failed</SelectItem>
-                          <SelectItem value="reversed">Reversed</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Button variant="outline" onClick={loadAdminData} disabled={loading}><RefreshCw className="h-4 w-4" />Refresh</Button>
-                      <Button variant="outline" onClick={handleExportTransactions}><Download className="h-4 w-4" />Export CSV</Button>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ref or description..." className="w-full sm:w-56" />
+                      <div className="grid grid-cols-2 sm:flex gap-2">
+                        <Select value={txCategoryFilter} onValueChange={setTxCategoryFilter}>
+                          <SelectTrigger className="w-full sm:w-36"><SelectValue placeholder="Category" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All categories</SelectItem>
+                            <SelectItem value="wallet">Wallet</SelectItem>
+                            <SelectItem value="crypto">Crypto</SelectItem>
+                            <SelectItem value="fuel">Fuel & Gas</SelectItem>
+                            <SelectItem value="logistics">Logistics</SelectItem>
+                            <SelectItem value="giftcard">Gift Cards</SelectItem>
+                            <SelectItem value="utility">Utilities</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Select value={txStatusFilter} onValueChange={setTxStatusFilter}>
+                          <SelectTrigger className="w-full sm:w-36"><SelectValue placeholder="Status" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All statuses</SelectItem>
+                            <SelectItem value="completed">Completed</SelectItem>
+                            <SelectItem value="pending">Pending</SelectItem>
+                            <SelectItem value="failed">Failed</SelectItem>
+                            <SelectItem value="reversed">Reversed</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid grid-cols-2 sm:flex gap-2">
+                        <Button variant="outline" onClick={loadAdminData} disabled={loading} className="w-full sm:w-auto"><RefreshCw className="h-4 w-4" />Refresh</Button>
+                        <Button variant="outline" onClick={handleExportTransactions} className="w-full sm:w-auto"><Download className="h-4 w-4" />Export CSV</Button>
+                      </div>
                     </div>
                   </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Reference</TableHead>
-                          <TableHead>Customer</TableHead>
-                          <TableHead>Category</TableHead>
-                          <TableHead>Type</TableHead>
-                          <TableHead>Amount</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead>Date</TableHead>
-                          <TableHead className="text-right">Action</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {filteredTransactions.map((tx) => (
-                          <TableRow key={tx.id}>
-                            <TableCell className="font-mono text-xs font-semibold">{tx.reference || tx.id}</TableCell>
-                            <TableCell>
-                              <div className="font-medium text-sm">{userName(tx.user)}</div>
-                              <div className="text-xs text-slate-500">{tx.user?.email}</div>
-                            </TableCell>
-                            <TableCell><Badge variant="outline" className="capitalize">{tx.category || 'General'}</Badge></TableCell>
-                            <TableCell className="capitalize text-xs text-slate-600">{tx.type?.replaceAll('_', ' ')}</TableCell>
-                            <TableCell className="font-semibold">{formatCurrency(tx.amount)}</TableCell>
-                            <TableCell><Badge className={statusClass(tx.status)}>{tx.status}</Badge></TableCell>
-                            <TableCell className="text-xs text-slate-500">{formatDate(tx.created_at)}</TableCell>
-                            <TableCell className="text-right">
-                              <Button size="sm" variant="outline" onClick={() => openTxModal(tx)}>
-                                <SlidersHorizontal className="h-4 w-4" />
-                                Inspect
-                              </Button>
-                            </TableCell>
+                  <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+                    <div className="w-full overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Reference</TableHead>
+                            <TableHead>Customer</TableHead>
+                            <TableHead>Category</TableHead>
+                            <TableHead>Type</TableHead>
+                            <TableHead>Amount</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Date</TableHead>
+                            <TableHead className="text-right">Action</TableHead>
                           </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredTransactions.map((tx) => (
+                            <TableRow key={tx.id}>
+                              <TableCell className="font-mono text-xs font-semibold whitespace-nowrap">{tx.reference || tx.id}</TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <div className="font-medium text-sm">{userName(tx.user)}</div>
+                                <div className="text-xs text-slate-500">{tx.user?.email}</div>
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap"><Badge variant="outline" className="capitalize">{tx.category || 'General'}</Badge></TableCell>
+                              <TableCell className="capitalize text-xs text-slate-600 whitespace-nowrap">{tx.type?.replaceAll('_', ' ')}</TableCell>
+                              <TableCell className="font-semibold whitespace-nowrap">{formatCurrency(tx.amount)}</TableCell>
+                              <TableCell className="whitespace-nowrap"><Badge className={statusClass(tx.status)}>{tx.status}</Badge></TableCell>
+                              <TableCell className="text-xs text-slate-500 whitespace-nowrap">{formatDate(tx.created_at)}</TableCell>
+                              <TableCell className="text-right whitespace-nowrap">
+                                <Button size="sm" variant="outline" onClick={() => openTxModal(tx)}>
+                                  <SlidersHorizontal className="h-4 w-4" />
+                                  Inspect
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   </CardContent>
                 </Card>
               )}
 
               {activeTab === 'reports' && (
-                <div className="space-y-4">
+                <div className="space-y-4 min-w-0">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     <div>
-                      <h3 className="text-xl font-black">Reports & Live Charts</h3>
-                      <p className="text-sm text-slate-500">Transaction volume, user growth, status mix, and module breakdowns.</p>
+                      <h3 className="text-lg sm:text-xl font-black">Reports & Live Charts</h3>
+                      <p className="text-xs sm:text-sm text-slate-500">Transaction volume, user growth, status mix, and module breakdowns.</p>
                     </div>
                     <Select value={reportGranularity} onValueChange={(value) => setReportGranularity(value as ReportGranularity)}>
-                      <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+                      <SelectTrigger className="w-full sm:w-44"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="daily">Daily</SelectItem>
                         <SelectItem value="weekly">Weekly</SelectItem>
@@ -1657,31 +1722,31 @@ const AdminDashboard = () => {
                     </Select>
                   </div>
 
-                  <div className="grid gap-4 md:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
                     {[
                       { label: 'Transactions', value: reports.transactions?.summary?.total || 0 },
                       { label: 'Completed volume', value: formatCurrency(reports.transactions?.summary?.completedVolume || 0) },
                       { label: 'New users', value: reports.users?.summary?.newUsers || 0 },
                       { label: 'Verified users', value: reports.users?.summary?.verified || 0 }
                     ].map((item) => (
-                      <Card key={item.label}>
-                        <CardContent className="p-4">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.label}</p>
-                          <p className="mt-1 text-2xl font-black">{item.value}</p>
+                      <Card key={item.label} className="min-w-0 overflow-hidden">
+                        <CardContent className="p-3.5 sm:p-4">
+                          <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wide text-slate-500 truncate">{item.label}</p>
+                          <p className="mt-1 text-lg sm:text-2xl font-black break-words">{item.value}</p>
                         </CardContent>
                       </Card>
                     ))}
                   </div>
 
                   <div className="grid gap-4 xl:grid-cols-2">
-                    <Card>
-                      <CardHeader><CardTitle>Transaction Volume</CardTitle></CardHeader>
-                      <CardContent className="h-80">
+                    <Card className="min-w-0 overflow-hidden">
+                      <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Transaction Volume</CardTitle></CardHeader>
+                      <CardContent className="h-64 sm:h-80 p-2 sm:p-6 pt-0">
                         <ResponsiveContainer width="100%" height="100%">
                           <AreaChart data={transactionChartData}>
                             <CartesianGrid strokeDasharray="3 3" />
-                            <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                            <YAxis tick={{ fontSize: 12 }} />
+                            <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                            <YAxis tick={{ fontSize: 11 }} width={48} />
                             <Tooltip formatter={(value) => typeof value === 'number' ? value.toLocaleString() : value} />
                             <Legend />
                             <Area type="monotone" dataKey="volume" name="Volume" stroke="#ea580c" fill="#fed7aa" />
@@ -1691,14 +1756,14 @@ const AdminDashboard = () => {
                       </CardContent>
                     </Card>
 
-                    <Card>
-                      <CardHeader><CardTitle>User Growth</CardTitle></CardHeader>
-                      <CardContent className="h-80">
+                    <Card className="min-w-0 overflow-hidden">
+                      <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">User Growth</CardTitle></CardHeader>
+                      <CardContent className="h-64 sm:h-80 p-2 sm:p-6 pt-0">
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart data={userChartData}>
                             <CartesianGrid strokeDasharray="3 3" />
-                            <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                            <YAxis tick={{ fontSize: 12 }} />
+                            <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                            <YAxis tick={{ fontSize: 11 }} width={36} />
                             <Tooltip />
                             <Legend />
                             <Bar dataKey="registrations" name="Registrations" fill="#ea580c" />
@@ -1710,22 +1775,26 @@ const AdminDashboard = () => {
                   </div>
 
                   <div className="grid gap-4 xl:grid-cols-2">
-                    <Card>
-                      <CardHeader><CardTitle>Transactions By Category</CardTitle></CardHeader>
-                      <CardContent>
-                        <Table>
-                          <TableHeader><TableRow><TableHead>Category</TableHead><TableHead>Count</TableHead></TableRow></TableHeader>
-                          <TableBody>{transactionCategoryRows.map((row) => <TableRow key={row.name}><TableCell>{row.name}</TableCell><TableCell>{row.value}</TableCell></TableRow>)}</TableBody>
-                        </Table>
+                    <Card className="min-w-0 overflow-hidden">
+                      <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Transactions By Category</CardTitle></CardHeader>
+                      <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+                        <div className="w-full overflow-x-auto">
+                          <Table>
+                            <TableHeader><TableRow><TableHead>Category</TableHead><TableHead>Count</TableHead></TableRow></TableHeader>
+                            <TableBody>{transactionCategoryRows.map((row) => <TableRow key={row.name}><TableCell>{row.name}</TableCell><TableCell>{row.value}</TableCell></TableRow>)}</TableBody>
+                          </Table>
+                        </div>
                       </CardContent>
                     </Card>
-                    <Card>
-                      <CardHeader><CardTitle>Users By KYC</CardTitle></CardHeader>
-                      <CardContent>
-                        <Table>
-                          <TableHeader><TableRow><TableHead>KYC Status</TableHead><TableHead>Count</TableHead></TableRow></TableHeader>
-                          <TableBody>{userKycRows.map((row) => <TableRow key={row.name}><TableCell>{row.name}</TableCell><TableCell>{row.value}</TableCell></TableRow>)}</TableBody>
-                        </Table>
+                    <Card className="min-w-0 overflow-hidden">
+                      <CardHeader className="p-4 sm:p-6"><CardTitle className="text-base sm:text-lg">Users By KYC</CardTitle></CardHeader>
+                      <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+                        <div className="w-full overflow-x-auto">
+                          <Table>
+                            <TableHeader><TableRow><TableHead>KYC Status</TableHead><TableHead>Count</TableHead></TableRow></TableHeader>
+                            <TableBody>{userKycRows.map((row) => <TableRow key={row.name}><TableCell>{row.name}</TableCell><TableCell>{row.value}</TableCell></TableRow>)}</TableBody>
+                          </Table>
+                        </div>
                       </CardContent>
                     </Card>
                   </div>
@@ -2060,40 +2129,42 @@ const AdminDashboard = () => {
               )}
 
               {activeTab === 'audit' && (
-                <Card>
-                  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <CardTitle>Admin Audit Trail</CardTitle>
-                    <Button variant="outline" size="sm" onClick={loadAdminData}>
+                <Card className="min-w-0 overflow-hidden">
+                  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 sm:p-6">
+                    <CardTitle className="text-base sm:text-lg">Admin Audit Trail</CardTitle>
+                    <Button variant="outline" size="sm" onClick={loadAdminData} className="w-full sm:w-auto">
                       <RefreshCw className="h-4 w-4" />
                       Refresh Logs
                     </Button>
                   </CardHeader>
-                  <CardContent>
+                  <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
                     {auditLogs.length === 0 ? (
                       <p className="text-sm text-slate-500 text-center py-10">No admin audit logs recorded yet.</p>
                     ) : (
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Time</TableHead>
-                            <TableHead>Admin</TableHead>
-                            <TableHead>Action</TableHead>
-                            <TableHead>Target</TableHead>
-                            <TableHead>Details</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {auditLogs.map((log) => (
-                            <TableRow key={log.id}>
-                              <TableCell className="text-xs text-slate-500 whitespace-nowrap">{formatDate(log.created_at)}</TableCell>
-                              <TableCell className="text-xs font-medium">{log.admin_email || 'System'}</TableCell>
-                              <TableCell><Badge variant="outline" className="font-mono text-[11px]">{log.action}</Badge></TableCell>
-                              <TableCell className="text-xs font-mono">{log.target_type ? `${log.target_type}:${log.target_id || ''}` : '-'}</TableCell>
-                              <TableCell className="text-xs text-slate-600 max-w-xs truncate">{JSON.stringify(log.details || {})}</TableCell>
+                      <div className="w-full overflow-x-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Time</TableHead>
+                              <TableHead>Admin</TableHead>
+                              <TableHead>Action</TableHead>
+                              <TableHead>Target</TableHead>
+                              <TableHead>Details</TableHead>
                             </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
+                          </TableHeader>
+                          <TableBody>
+                            {auditLogs.map((log) => (
+                              <TableRow key={log.id}>
+                                <TableCell className="text-xs text-slate-500 whitespace-nowrap">{formatDate(log.created_at)}</TableCell>
+                                <TableCell className="text-xs font-medium whitespace-nowrap">{log.admin_email || 'System'}</TableCell>
+                                <TableCell className="whitespace-nowrap"><Badge variant="outline" className="font-mono text-[11px]">{log.action}</Badge></TableCell>
+                                <TableCell className="text-xs font-mono whitespace-nowrap">{log.target_type ? `${log.target_type}:${log.target_id || ''}` : '-'}</TableCell>
+                                <TableCell className="text-xs text-slate-600 max-w-xs truncate">{JSON.stringify(log.details || {})}</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
                     )}
                   </CardContent>
                 </Card>
@@ -2105,7 +2176,7 @@ const AdminDashboard = () => {
 
       {/* Transaction Detail & Resolution Modal */}
       <Dialog open={!!selectedTxForModal} onOpenChange={(open) => !open && setSelectedTxForModal(null)}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between">
               <span>Transaction Settlement Inspector</span>
@@ -2191,7 +2262,7 @@ const AdminDashboard = () => {
       </Dialog>
 
       <Dialog open={!!createDialog} onOpenChange={(open) => !open && setCreateDialog(null)}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>
               {createDialog === 'delivery' && 'Create Delivery Request'}
@@ -2257,7 +2328,7 @@ const AdminDashboard = () => {
 
       {/* Gift Card Sell Inspection Modal */}
       <Dialog open={!!selectedGiftCardSale} onOpenChange={(open) => !open && setSelectedGiftCardSale(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Gift Card Trade Review</DialogTitle>
             <DialogDescription>
@@ -2322,17 +2393,17 @@ const AdminDashboard = () => {
       </Dialog>
 
       <Dialog open={!!selectedOrder} onOpenChange={(open) => !open && setSelectedOrder(null)}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Operation Details</DialogTitle>
             <DialogDescription>{selectedOrder?.type} · {selectedOrder?.status}</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-[420px] overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-50">{JSON.stringify(selectedOrder?.raw || {}, null, 2)}</pre>
+          <pre className="max-h-[420px] overflow-auto rounded-lg bg-slate-950 p-3 sm:p-4 text-xs text-slate-50">{JSON.stringify(selectedOrder?.raw || {}, null, 2)}</pre>
         </DialogContent>
       </Dialog>
 
       <Dialog open={statusDialog.open} onOpenChange={(open) => setStatusDialog({ open, order: statusDialog.order, module: statusDialog.module })}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Update {statusDialog.module === 'logistics' ? 'Delivery' : 'Fuel'} Order</DialogTitle>
             <DialogDescription>Assign ownership, move status, and attach notes or proof.</DialogDescription>
@@ -2362,7 +2433,7 @@ const AdminDashboard = () => {
       </Dialog>
 
       <Dialog open={!!selectedTicket} onOpenChange={(open) => !open && setSelectedTicket(null)}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{selectedTicket?.subject}</DialogTitle>
             <DialogDescription>{selectedTicket?.reference} · {selectedTicket ? userName(selectedTicket.user) : ''}</DialogDescription>
