@@ -158,6 +158,17 @@ const CATEGORY_CONFIG: Record<CategoryId, CategoryConfig> = {
   }
 };
 
+const getTelecomBadge = (name: string): { label: string; bg: string; text: string } | null => {
+  const upper = String(name || '').toUpperCase();
+  if (upper.includes('MTN')) return { label: 'MTN', bg: 'bg-[#FFCC00]', text: 'text-[#1a1a1a]' };
+  if (upper.includes('AIRTEL')) return { label: 'airtel', bg: 'bg-[#E40000]', text: 'text-white' };
+  if (upper.includes('GLO')) return { label: 'glo', bg: 'bg-[#00A859]', text: 'text-white' };
+  if (upper.includes('9MOBILE') || upper.includes('ETISALAT')) return { label: '9mob', bg: 'bg-[#006837]', text: 'text-[#C6E637]' };
+  if (upper.includes('SMILE')) return { label: 'Smile', bg: 'bg-[#7AC143]', text: 'text-white' };
+  if (upper.includes('SPECTRANET')) return { label: 'Spec', bg: 'bg-[#0057A8]', text: 'text-white' };
+  return null;
+};
+
 export const UtilitiesTab = () => {
   const {
     pinModalOpen,
@@ -671,11 +682,21 @@ export const UtilitiesTab = () => {
                               alt={op.name}
                               className="w-8 h-8 rounded-lg object-contain bg-white border border-[#eee] p-0.5 shrink-0"
                             />
-                          ) : (
-                            <div className="w-8 h-8 rounded-lg bg-[#f5f5f5] flex items-center justify-center text-[#ea580c] shrink-0">
-                              <ActiveIcon className="w-4 h-4" />
-                            </div>
-                          )}
+                          ) : (() => {
+                            const brand = getTelecomBadge(op.name);
+                            if (brand) {
+                              return (
+                                <div className={`w-9 h-9 rounded-xl ${brand.bg} ${brand.text} flex items-center justify-center font-black text-[11px] tracking-tight shrink-0 shadow-2xs`}>
+                                  {brand.label}
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="w-8 h-8 rounded-lg bg-[#f5f5f5] flex items-center justify-center text-[#ea580c] shrink-0">
+                                <ActiveIcon className="w-4 h-4" />
+                              </div>
+                            );
+                          })()}
                           <span className="text-xs font-bold text-[#1a1a1a] line-clamp-2 leading-tight">{op.name}</span>
                         </button>
                       );
