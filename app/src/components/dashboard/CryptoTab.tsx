@@ -89,6 +89,8 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
   const [priceSources, setPriceSources] = useState<Record<string, string>>({});
   const [priceChanges, setPriceChanges] = useState<Record<string, number | null>>({});
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [withdrawalsEnabled, setWithdrawalsEnabled] = useState(true);
+  const [withdrawalLimits, setWithdrawalLimits] = useState<Record<string, { min: number; maxPerTx: number; dailyMax: number }>>({});
   const [cryptoHistory, setCryptoHistory] = useState<any[]>([]);
   const coinIds = useMemo(() => SUPPORTED_CRYPTO_COINS.map((c) => c.id), []);
   const hasPrices = coinIds.every(symbol => Number.isFinite(prices[symbol]) && prices[symbol] > 0);
@@ -160,6 +162,12 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       setPriceSources(Object.fromEntries(coinIds.map(symbol => [symbol, p[symbol.toUpperCase()].source])));
       setPriceChanges(Object.fromEntries(coinIds.map(symbol => [symbol, p[symbol.toUpperCase()].change24h ?? null])));
       setLastUpdated(priceRes.data.lastUpdated || new Date().toISOString());
+      if (typeof priceRes.data.withdrawalsEnabled === 'boolean') {
+        setWithdrawalsEnabled(priceRes.data.withdrawalsEnabled);
+      }
+      if (priceRes.data.withdrawalLimits && typeof priceRes.data.withdrawalLimits === 'object') {
+        setWithdrawalLimits(priceRes.data.withdrawalLimits);
+      }
 
       // Fetch assets & recent crypto transactions
       const [assetRes, txRes] = await Promise.all([
@@ -922,6 +930,21 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
                       <span>Est. Arrival Time</span>
                       <span className="font-semibold text-[#1a1a1a]">{activeWithdrawNet.estimatedArrival}</span>
                     </div>
+                    {withdrawalLimits[selectedCoin] && (
+                      <div className="flex justify-between text-[#666]">
+                        <span>Withdrawal Limits</span>
+                        <span className="font-semibold text-[#1a1a1a]">
+                          Min {withdrawalLimits[selectedCoin].min}
+                          {withdrawalLimits[selectedCoin].maxPerTx > 0 ? ` · Max ${withdrawalLimits[selectedCoin].maxPerTx}` : ''}
+                          {withdrawalLimits[selectedCoin].dailyMax > 0 ? ` · Daily ${withdrawalLimits[selectedCoin].dailyMax}` : ''} {selectedCoin.toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                    {!withdrawalsEnabled && (
+                      <p className="text-[11px] text-red-600 font-semibold">
+                        Crypto withdrawals are temporarily paused by administrator.
+                      </p>
+                    )}
                     {tradeAmount && !isNaN(parseFloat(tradeAmount)) && parseFloat(tradeAmount) > 0 && (() => {
                       const qty = parseFloat(tradeAmount);
                       const netReceive = Math.max(0, qty - activeWithdrawNet.estimatedWithdrawFee);
@@ -978,7 +1001,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
               disabled={
                 actionLoading ||
                 (activeAction !== 'withdraw' && (!hasPrices || pricesLoading)) ||
-                (activeAction === 'withdraw' && (!withdrawAddressCheck.valid || !withdrawNetworkConfirmed))
+                (activeAction === 'withdraw' && (!withdrawalsEnabled || !withdrawAddressCheck.valid || !withdrawNetworkConfirmed))
               }
               className="w-full h-12 rounded-xl bg-gradient-primary text-white font-bold transition-all active:scale-[0.98] capitalize"
             >

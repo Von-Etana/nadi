@@ -9,7 +9,7 @@ const supabase = require('../utils/supabase');
 const quidaxService = require('../services/quidax');
 const { createNotification } = require('../services/notification');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
-const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
+const { getCryptoSettings, getResolvedMarketRates, getEffectiveWithdrawalLimits } = require('../services/cryptoPricing');
 const { syncUserCryptoDeposits } = require('../services/cryptoDepositSync');
 const {
   SUPPORTED_CRYPTO_SYMBOLS,
@@ -251,6 +251,8 @@ router.get('/prices', auth, async (req, res) => {
       success: true,
       prices,
       margins: { buyMargin, sellMargin },
+      withdrawalsEnabled: cryptoSettings.withdrawalsEnabled !== false,
+      withdrawalLimits: getEffectiveWithdrawalLimits(cryptoSettings),
       lastUpdated
     });
   } catch (error) {
@@ -715,6 +717,54 @@ router.post('/withdraw', auth, [
         suggestedNetworks: addrCheck.suggestedNetworks,
         message: addrCheck.message
       });
+    }
+
+    // Enforce admin-configured crypto withdrawal limits
+    const cryptoSettings = await getCryptoSettings();
+    if (cryptoSettings.withdrawalsEnabled === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'Crypto withdrawals are temporarily paused by administrator. Please try again later.'
+      });
+    }
+
+    const numericAmount = Number(amount);
+    const limits = getEffectiveWithdrawalLimits(cryptoSettings);
+    const coinLimit = limits[symbol];
+    if (coinLimit) {
+      if (coinLimit.min > 0 && numericAmount < coinLimit.min) {
+        return res.status(400).json({
+          success: false,
+          message: `Minimum withdrawal for ${symbol.toUpperCase()} is ${coinLimit.min} ${symbol.toUpperCase()}.`
+        });
+      }
+      if (coinLimit.maxPerTx > 0 && numericAmount > coinLimit.maxPerTx) {
+        return res.status(400).json({
+          success: false,
+          message: `Maximum single withdrawal for ${symbol.toUpperCase()} is ${coinLimit.maxPerTx} ${symbol.toUpperCase()}.`
+        });
+      }
+      if (coinLimit.dailyMax > 0) {
+        const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const { data: recentWithdrawals } = await supabase
+          .from('transactions')
+          .select('amount, status')
+          .eq('user_id', req.user.id)
+          .eq('category', 'crypto')
+          .eq('type', 'withdrawal')
+          .eq('currency', symbol.toUpperCase())
+          .in('status', ['pending', 'processing', 'completed'])
+          .gte('created_at', sinceIso);
+
+        const usedToday = (recentWithdrawals || []).reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        if (usedToday + numericAmount > coinLimit.dailyMax) {
+          const remaining = Math.max(0, Number((coinLimit.dailyMax - usedToday).toFixed(6)));
+          return res.status(400).json({
+            success: false,
+            message: `Daily withdrawal limit for ${symbol.toUpperCase()} is ${coinLimit.dailyMax} ${symbol.toUpperCase()} (Remaining today: ${remaining} ${symbol.toUpperCase()}).`
+          });
+        }
+      }
     }
 
     const pinCheck = await verifyUserTransactionPin(req.user.id, transactionPin);

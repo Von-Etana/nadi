@@ -1974,10 +1974,10 @@ const AdminDashboard = () => {
                     <CardHeader>
                       <CardTitle className="flex items-center gap-2">
                         <Coins className="h-5 w-5 text-[#ea580c]" />
-                        Crypto Dynamic Margins & Deposit Addresses
+                        Crypto Margins, Prices &amp; Withdrawal Limits
                       </CardTitle>
                     </CardHeader>
-                    <CardContent className="space-y-4">
+                    <CardContent className="space-y-5">
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div>
                           <Label>Buy Margin % (Added to market price)</Label>
@@ -2007,10 +2007,10 @@ const AdminDashboard = () => {
                         </div>
                       </div>
 
-                      <div className="pt-2 border-t border-slate-100">
+                      <div className="pt-3 border-t border-slate-100">
                         <p className="text-xs font-bold text-slate-800 mb-2">Custom NGN Price Overrides (Optional — leave 0 or blank for live market rate)</p>
-                        <div className="grid gap-3 sm:grid-cols-3">
-                          {(['btc', 'eth', 'usdt'] as const).map((coin) => (
+                        <div className="grid gap-3 grid-cols-2 sm:grid-cols-3">
+                          {(['btc', 'eth', 'usdt', 'usdc', 'sol', 'bnb'] as const).map((coin) => (
                             <div key={coin}>
                               <Label className="uppercase">{coin} Override (₦)</Label>
                               <Input
@@ -2032,6 +2032,97 @@ const AdminDashboard = () => {
                               />
                             </div>
                           ))}
+                        </div>
+                      </div>
+
+                      {/* Crypto Withdrawal Limits */}
+                      <div className="pt-3 border-t border-slate-100 space-y-3">
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <div>
+                            <p className="text-xs font-bold text-slate-900">Allow Crypto Withdrawals</p>
+                            <p className="text-[11px] text-slate-500">Turn off to temporarily pause all external crypto withdrawals</p>
+                          </div>
+                          <Switch
+                            checked={settings.crypto?.withdrawalsEnabled !== false}
+                            onCheckedChange={(checked) => updateSettingsPath('crypto', {
+                              ...(settings.crypto || {}),
+                              withdrawalsEnabled: checked
+                            })}
+                          />
+                        </div>
+
+                        <div>
+                          <p className="text-xs font-bold text-slate-800">Per-Coin Withdrawal Limits</p>
+                          <p className="text-[11px] text-slate-500 mb-2.5">
+                            Set minimum, maximum per transaction, and 24-hour daily limits for each coin. Enter <code>0</code> for unlimited max/daily.
+                          </p>
+                          <div className="space-y-2.5">
+                            {(
+                              [
+                                { id: 'btc', label: 'BTC', defMin: 0.0002, defMax: 0.5, defDaily: 2 },
+                                { id: 'eth', label: 'ETH', defMin: 0.005, defMax: 5, defDaily: 20 },
+                                { id: 'usdt', label: 'USDT', defMin: 5, defMax: 10000, defDaily: 50000 },
+                                { id: 'usdc', label: 'USDC', defMin: 5, defMax: 10000, defDaily: 50000 },
+                                { id: 'sol', label: 'SOL', defMin: 0.05, defMax: 100, defDaily: 500 },
+                                { id: 'bnb', label: 'BNB', defMin: 0.01, defMax: 20, defDaily: 100 }
+                              ] as const
+                            ).map((coin) => {
+                              const currentLimits = settings.crypto?.withdrawalLimits || {};
+                              const coinCfg = currentLimits[coin.id] || {};
+                              const updateCoinLimit = (field: 'min' | 'maxPerTx' | 'dailyMax', raw: string) => {
+                                updateSettingsPath('crypto', {
+                                  ...(settings.crypto || {}),
+                                  withdrawalLimits: {
+                                    ...currentLimits,
+                                    [coin.id]: {
+                                      min: coinCfg.min ?? coin.defMin,
+                                      maxPerTx: coinCfg.maxPerTx ?? coin.defMax,
+                                      dailyMax: coinCfg.dailyMax ?? coin.defDaily,
+                                      [field]: raw === '' ? 0 : Number(raw)
+                                    }
+                                  }
+                                });
+                              };
+                              return (
+                                <div key={coin.id} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center rounded-xl border border-slate-200 p-2.5 bg-white">
+                                  <div className="font-black text-xs text-slate-800 uppercase">{coin.label}</div>
+                                  <div>
+                                    <Label className="text-[10px] text-slate-500">Min ({coin.label})</Label>
+                                    <Input
+                                      type="number"
+                                      step="any"
+                                      min={0}
+                                      className="h-9 text-xs"
+                                      value={coinCfg.min ?? coin.defMin}
+                                      onChange={(e) => updateCoinLimit('min', e.target.value)}
+                                    />
+                                  </div>
+                                  <div>
+                                    <Label className="text-[10px] text-slate-500">Max / Tx</Label>
+                                    <Input
+                                      type="number"
+                                      step="any"
+                                      min={0}
+                                      className="h-9 text-xs"
+                                      value={coinCfg.maxPerTx ?? coin.defMax}
+                                      onChange={(e) => updateCoinLimit('maxPerTx', e.target.value)}
+                                    />
+                                  </div>
+                                  <div>
+                                    <Label className="text-[10px] text-slate-500">Daily Limit (24h)</Label>
+                                    <Input
+                                      type="number"
+                                      step="any"
+                                      min={0}
+                                      className="h-9 text-xs"
+                                      value={coinCfg.dailyMax ?? coin.defDaily}
+                                      onChange={(e) => updateCoinLimit('dailyMax', e.target.value)}
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
 

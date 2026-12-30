@@ -6,7 +6,7 @@ const supabase = require('../utils/supabase');
 const { auth, authorize } = require('../middleware/auth');
 const { createNotification, sendBulkNotifications } = require('../services/notification');
 const logger = require('../utils/logger');
-const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
+const { DEFAULT_CRYPTO_SETTINGS, getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
 const { DEFAULT_CARD_SETTINGS } = require('../services/virtualCards');
 const {
   DEFAULT_LOAN_SETTINGS,
@@ -71,7 +71,8 @@ const DEFAULT_OPERATIONAL_SETTINGS = {
     maxTransferAmount: 5000000
   },
   loans: { ...DEFAULT_LOAN_SETTINGS },
-  cards: { ...DEFAULT_CARD_SETTINGS }
+  cards: { ...DEFAULT_CARD_SETTINGS },
+  crypto: { ...DEFAULT_CRYPTO_SETTINGS }
 };
 
 async function readOperationalSettings() {

@@ -3,6 +3,44 @@ const logger = require('../utils/logger');
 const quidaxService = require('./quidax');
 const { SUPPORTED_CRYPTO_SYMBOLS } = require('../utils/cryptoNetworks');
 
+const DEFAULT_CRYPTO_WITHDRAWAL_LIMITS = {
+  btc: { min: 0.0002, maxPerTx: 0.5, dailyMax: 2 },
+  eth: { min: 0.005, maxPerTx: 5, dailyMax: 20 },
+  usdt: { min: 5, maxPerTx: 10000, dailyMax: 50000 },
+  usdc: { min: 5, maxPerTx: 10000, dailyMax: 50000 },
+  sol: { min: 0.05, maxPerTx: 100, dailyMax: 500 },
+  bnb: { min: 0.01, maxPerTx: 20, dailyMax: 100 }
+};
+
+const DEFAULT_CRYPTO_SETTINGS = {
+  buyMarginPercent: 1.5,
+  sellMarginPercent: -1.5,
+  withdrawalsEnabled: true,
+  customPrices: {},
+  withdrawalLimits: DEFAULT_CRYPTO_WITHDRAWAL_LIMITS
+};
+
+function getEffectiveWithdrawalLimits(cryptoSettings = {}) {
+  const configured = cryptoSettings?.withdrawalLimits && typeof cryptoSettings.withdrawalLimits === 'object'
+    ? cryptoSettings.withdrawalLimits
+    : {};
+
+  const result = {};
+  for (const sym of SUPPORTED_CRYPTO_SYMBOLS) {
+    const def = DEFAULT_CRYPTO_WITHDRAWAL_LIMITS[sym] || { min: 0.00001, maxPerTx: 0, dailyMax: 0 };
+    const raw = configured[sym] && typeof configured[sym] === 'object' ? configured[sym] : {};
+    const min = Number(raw.min);
+    const maxPerTx = Number(raw.maxPerTx);
+    const dailyMax = Number(raw.dailyMax);
+    result[sym] = {
+      min: Number.isFinite(min) && min >= 0 ? min : def.min,
+      maxPerTx: Number.isFinite(maxPerTx) && maxPerTx >= 0 ? maxPerTx : def.maxPerTx,
+      dailyMax: Number.isFinite(dailyMax) && dailyMax >= 0 ? dailyMax : def.dailyMax
+    };
+  }
+  return result;
+}
+
 let priceCache = null;
 let priceCacheExpiry = 0;
 
@@ -72,6 +110,9 @@ async function getResolvedMarketRates(cryptoSettings = {}) {
 }
 
 module.exports = {
+  DEFAULT_CRYPTO_WITHDRAWAL_LIMITS,
+  DEFAULT_CRYPTO_SETTINGS,
+  getEffectiveWithdrawalLimits,
   getCryptoSettings,
   getResolvedMarketRates,
   clearPriceCache
