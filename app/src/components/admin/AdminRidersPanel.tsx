@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import {
+  ArrowLeft,
   Bike,
   CheckCircle2,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
+  KeyRound,
   Loader2,
   MapPin,
   Phone,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Truck,
   UserCheck
 } from 'lucide-react';
@@ -17,14 +21,6 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -48,6 +44,12 @@ export interface AdminDriver {
   vehicleType?: string;
   vehiclePlate?: string;
   zone?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  onboardingCompleted?: boolean;
+  mustChangePassword?: boolean;
+  onboardingCompletedAt?: string | null;
+  licensePhotoUrl?: string | null;
   lastActiveAt?: string;
   activeRuns: number;
   completedRuns: number;
@@ -67,14 +69,30 @@ const initialCreateForm = {
   password: '',
   vehicleType: 'Bike',
   vehiclePlate: '',
-  zone: ''
+  zone: '',
+  emergencyContactName: '',
+  emergencyContactPhone: ''
 };
 
+function generateTempPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  let pwd = 'Krm-';
+  for (let i = 0; i < 8; i += 1) {
+    pwd += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return pwd;
+}
+
 export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) => {
+  const [view, setView] = useState<'list' | 'create' | 'created_summary' | 'edit'>('list');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'busy' | 'offline'>('all');
-  const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState(initialCreateForm);
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    name: string;
+    email: string;
+    password: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [editDriver, setEditDriver] = useState<AdminDriver | null>(null);
@@ -111,9 +129,14 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
       setSaving(true);
       const res = await adminApi.createDriver(createForm);
       if (res.data?.success) {
-        toast.success(res.data.message || 'Rider onboarded successfully');
-        setCreateOpen(false);
+        toast.success(res.data.message || 'Rider account created');
+        setCreatedCredentials({
+          name: `${createForm.firstName} ${createForm.lastName}`.trim(),
+          email: createForm.email.trim().toLowerCase(),
+          password: createForm.password
+        });
         setCreateForm(initialCreateForm);
+        setView('created_summary');
         await onRefresh();
       } else {
         toast.error(res.error || res.data?.message || 'Failed to create rider');
@@ -135,6 +158,7 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
       availabilityStatus: driver.availabilityStatus || 'offline',
       isActive: driver.is_active !== false
     });
+    setView('edit');
   };
 
   const handleSaveEdit = async () => {
@@ -145,6 +169,7 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
       if (res.data?.success) {
         toast.success('Rider profile updated');
         setEditDriver(null);
+        setView('list');
         await onRefresh();
       } else {
         toast.error(res.error || 'Could not update rider');
@@ -159,7 +184,15 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
   const copyPortalLink = () => {
     const url = `${window.location.origin}/driver/login`;
     void navigator.clipboard.writeText(url);
-    toast.success(`Copied Rider Portal link: ${url}`);
+    toast.success(`Copied Rider Login link: ${url}`);
+  };
+
+  const copyCredentials = () => {
+    if (!createdCredentials) return;
+    const url = `${window.location.origin}/driver/login`;
+    const msg = `Welcome to Kerma Dispatch, ${createdCredentials.name}!\nRider Portal: ${url}\nEmail: ${createdCredentials.email}\nTemporary Password: ${createdCredentials.password}\n\nSign in to complete your 3-step rider onboarding and go online.`;
+    void navigator.clipboard.writeText(msg);
+    toast.success('Copied rider onboarding message & credentials!');
   };
 
   const dutyBadge = (status: string, isActive: boolean) => {
@@ -169,6 +202,375 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
     return <Badge className="bg-slate-100 text-slate-600 border-slate-200">Offline</Badge>;
   };
 
+  // Full-Page View: Rider Created Handover Card (No Nested Modal)
+  if (view === 'created_summary' && createdCredentials) {
+    const loginUrl = `${window.location.origin}/driver/login`;
+    return (
+      <div className="space-y-4 min-w-0">
+        <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={() => setView('list')} className="gap-1.5">
+            <ArrowLeft className="w-4 h-4" />
+            Back to Riders
+          </Button>
+          <h2 className="text-lg font-black text-slate-900">Rider Account Created</h2>
+        </div>
+
+        <Card className="border-emerald-200 bg-emerald-50/40">
+          <CardContent className="p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {createdCredentials.name} is ready for first-login onboarding
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Share these credentials with the rider. On their first sign-in at <code>/driver/login</code>, they will set their private password, upload their ID, accept delivery terms, and go online.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Rider Portal URL</span>
+                <span className="font-mono font-bold text-[#ea580c] break-all">{loginUrl}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Email</span>
+                <span className="font-mono font-bold text-slate-900">{createdCredentials.email}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Temporary Password</span>
+                <span className="font-mono font-bold text-slate-900">{createdCredentials.password}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={copyCredentials} className="bg-[#ea580c] hover:bg-[#c2410c] text-white gap-1.5 font-bold">
+                <Copy className="w-4 h-4" />
+                Copy Onboarding Message &amp; Credentials
+              </Button>
+              <Button variant="outline" onClick={() => setView('create')}>
+                Onboard Another Rider
+              </Button>
+              <Button variant="ghost" onClick={() => setView('list')}>
+                Return to Fleet Roster
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // Full-Page View: Onboard New Rider Form (No Nested Modal)
+  if (view === 'create') {
+    return (
+      <div className="space-y-4 min-w-0">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3">
+            <Button variant="outline" size="sm" onClick={() => setView('list')} className="gap-1.5">
+              <ArrowLeft className="w-4 h-4" />
+              Back to Riders
+            </Button>
+            <div>
+              <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-[#ea580c]" />
+                Onboard New Rider / Driver
+              </h2>
+              <p className="text-xs text-slate-500">
+                Create the rider&apos;s login credentials. They will complete their 3-step onboarding flow on first sign-in.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <Card>
+          <CardContent className="p-5 sm:p-6">
+            <form onSubmit={handleCreate} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">First Name *</Label>
+                  <Input
+                    required
+                    value={createForm.firstName}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, firstName: e.target.value }))}
+                    placeholder="Tunde"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Last Name *</Label>
+                  <Input
+                    required
+                    value={createForm.lastName}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, lastName: e.target.value }))}
+                    placeholder="Adeyemi"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Email Address *</Label>
+                  <Input
+                    type="email"
+                    required
+                    value={createForm.email}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="rider@kerma.cash"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Phone Number *</Label>
+                  <Input
+                    required
+                    value={createForm.phone}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="08012345678"
+                  />
+                </div>
+                <div className="md:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Temporary Password (min 8 chars) *</Label>
+                    <button
+                      type="button"
+                      onClick={() => setCreateForm((p) => ({ ...p, password: generateTempPassword() }))}
+                      className="text-[11px] font-bold text-[#ea580c] hover:underline inline-flex items-center gap-1"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      Auto-Generate Password
+                    </button>
+                  </div>
+                  <Input
+                    type="text"
+                    required
+                    minLength={8}
+                    value={createForm.password}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
+                    placeholder="Set temporary login password for the rider"
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Vehicle Type</Label>
+                  <Select
+                    value={createForm.vehicleType}
+                    onValueChange={(v) => setCreateForm((p) => ({ ...p, vehicleType: v }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Bike">Motorbike / Dispatch Bike</SelectItem>
+                      <SelectItem value="Car">Car</SelectItem>
+                      <SelectItem value="Van">Delivery Van</SelectItem>
+                      <SelectItem value="Truck">Fuel / Gas Truck</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Vehicle Plate Number</Label>
+                  <Input
+                    value={createForm.vehiclePlate}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, vehiclePlate: e.target.value.toUpperCase() }))}
+                    placeholder="LAG-123-XY"
+                    className="font-mono"
+                  />
+                </div>
+                <div className="md:col-span-2 space-y-1.5">
+                  <Label className="text-xs font-semibold">Operating Zone / Hub</Label>
+                  <Input
+                    value={createForm.zone}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, zone: e.target.value }))}
+                    placeholder="e.g. Lekki / Victoria Island / Ikeja"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Emergency Contact Name (Optional)</Label>
+                  <Input
+                    value={createForm.emergencyContactName}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, emergencyContactName: e.target.value }))}
+                    placeholder="Next of kin / emergency contact"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Emergency Contact Phone (Optional)</Label>
+                  <Input
+                    value={createForm.emergencyContactPhone}
+                    onChange={(e) => setCreateForm((p) => ({ ...p, emergencyContactPhone: e.target.value }))}
+                    placeholder="080..."
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <Button type="button" variant="outline" onClick={() => setView('list')}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={saving} className="bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold">
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <UserCheck className="w-4 h-4 mr-1.5" />}
+                  Create Rider Account
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // Full-Page View: Edit Rider Profile & Onboarding Details (No Nested Modal)
+  if (view === 'edit' && editDriver) {
+    const fullName = `${editDriver.first_name || ''} ${editDriver.last_name || ''}`.trim() || editDriver.email;
+    return (
+      <div className="space-y-4 min-w-0">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3">
+            <Button variant="outline" size="sm" onClick={() => { setEditDriver(null); setView('list'); }} className="gap-1.5">
+              <ArrowLeft className="w-4 h-4" />
+              Back to Riders
+            </Button>
+            <div>
+              <h2 className="text-lg font-black text-slate-900">{fullName}</h2>
+              <p className="text-xs text-slate-500">{editDriver.email}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {editDriver.onboardingCompleted ? (
+              <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Onboarded
+              </Badge>
+            ) : (
+              <Badge className="bg-amber-50 text-amber-700 border-amber-200 gap-1">
+                <Clock className="w-3.5 h-3.5" />
+                Pending Onboarding
+              </Badge>
+            )}
+            {dutyBadge(editDriver.availabilityStatus, editDriver.is_active)}
+          </div>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Card className="lg:col-span-7">
+            <CardHeader>
+              <CardTitle className="text-base">Rider Profile &amp; Duty Settings</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Duty Status</Label>
+                  <Select
+                    value={editForm.availabilityStatus}
+                    onValueChange={(v) => setEditForm((p) => ({ ...p, availabilityStatus: v as typeof p.availabilityStatus }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="online">Online</SelectItem>
+                      <SelectItem value="busy">Busy</SelectItem>
+                      <SelectItem value="offline">Offline</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Vehicle Type</Label>
+                  <Select
+                    value={editForm.vehicleType}
+                    onValueChange={(v) => setEditForm((p) => ({ ...p, vehicleType: v }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Bike">Motorbike / Dispatch Bike</SelectItem>
+                      <SelectItem value="Car">Car</SelectItem>
+                      <SelectItem value="Van">Delivery Van</SelectItem>
+                      <SelectItem value="Truck">Fuel / Gas Truck</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Plate Number</Label>
+                  <Input
+                    value={editForm.vehiclePlate}
+                    onChange={(e) => setEditForm((p) => ({ ...p, vehiclePlate: e.target.value.toUpperCase() }))}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Phone</Label>
+                  <Input
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
+                  />
+                </div>
+                <div className="sm:col-span-2 space-y-1.5">
+                  <Label className="text-xs font-semibold">Operating Zone</Label>
+                  <Input
+                    value={editForm.zone}
+                    onChange={(e) => setEditForm((p) => ({ ...p, zone: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-800">Account Active</p>
+                  <p className="text-[11px] text-slate-500">Disable to temporarily suspend this rider from receiving runs</p>
+                </div>
+                <Switch
+                  checked={editForm.isActive}
+                  onCheckedChange={(checked) => setEditForm((p) => ({ ...p, isActive: checked }))}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" onClick={() => { setEditDriver(null); setView('list'); }}>
+                  Cancel
+                </Button>
+                <Button onClick={() => void handleSaveEdit()} disabled={saving} className="bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold">
+                  {saving ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-5">
+            <CardHeader>
+              <CardTitle className="text-base">Onboarding &amp; Verification</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Onboarding Status</span>
+                <span className="font-bold">{editDriver.onboardingCompleted ? 'Completed' : 'Pending first login'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Active Runs</span>
+                <span className="font-bold text-[#ea580c]">{editDriver.activeRuns}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Completed Deliveries</span>
+                <span className="font-bold text-emerald-700">{editDriver.completedRuns}</span>
+              </div>
+              {(editDriver.emergencyContactName || editDriver.emergencyContactPhone) && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-0.5">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Emergency Contact</p>
+                  <p className="font-semibold text-slate-800">{editDriver.emergencyContactName || 'N/A'}</p>
+                  <p className="text-slate-600">{editDriver.emergencyContactPhone || ''}</p>
+                </div>
+              )}
+              {editDriver.licensePhotoUrl && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Uploaded License / Rider ID</p>
+                  <img
+                    src={editDriver.licensePhotoUrl}
+                    alt="Rider ID"
+                    className="w-full max-h-48 object-cover rounded-xl border border-slate-200"
+                  />
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  // Main Full-Page List View
   return (
     <div className="space-y-4 min-w-0">
       {/* KPI Cards */}
@@ -208,7 +610,7 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
               Riders &amp; Delivery Fleet
             </CardTitle>
             <p className="text-xs text-slate-500 mt-1">
-              Onboard riders, monitor live duty status, and assign them to parcel or fuel deliveries.
+              Onboard riders, track their 3-step verification status, and assign them to parcel or fuel deliveries.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -229,7 +631,7 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
             <Button
               type="button"
               size="sm"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => setView('create')}
               className="bg-[#ea580c] hover:bg-[#c2410c] text-white gap-1.5 text-xs font-bold"
             >
               <Plus className="w-4 h-4" />
@@ -239,7 +641,6 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {/* Filters */}
           <div className="flex flex-col sm:flex-row gap-2">
             <Input
               value={search}
@@ -265,7 +666,7 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
               <Truck className="w-8 h-8 text-slate-300 mx-auto" />
               <p className="text-sm font-bold text-slate-700">No riders found</p>
               <p className="text-xs text-slate-500">
-                Click <strong>Onboard Rider</strong> to create your first delivery rider account, or promote an existing user to the <code>driver</code> role.
+                Click <strong>Onboard Rider</strong> to create your first delivery rider account.
               </p>
             </div>
           ) : (
@@ -279,9 +680,14 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <h4 className="font-bold text-slate-900 text-sm truncate">{fullName}</h4>
                           {dutyBadge(driver.availabilityStatus, driver.is_active)}
+                          {driver.onboardingCompleted === false && (
+                            <Badge className="bg-amber-50 text-amber-700 border-amber-200 text-[10px]">
+                              Pending Onboarding
+                            </Badge>
+                          )}
                         </div>
                         <p className="text-xs text-slate-500 truncate mt-0.5">{driver.email}</p>
                         {driver.phone && (
@@ -293,7 +699,7 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
                       </div>
                       <Button size="sm" variant="outline" onClick={() => openEdit(driver)} className="shrink-0 gap-1 text-xs">
                         <Edit3 className="w-3.5 h-3.5" />
-                        Edit
+                        Manage
                       </Button>
                     </div>
 
@@ -331,197 +737,6 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
           )}
         </CardContent>
       </Card>
-
-      {/* Onboard Rider Dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-lg rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <UserCheck className="w-5 h-5 text-[#ea580c]" />
-              Onboard New Rider / Driver
-            </DialogTitle>
-            <DialogDescription>
-              Create a rider account so they can log in at <code>/driver/login</code> and accept assigned deliveries.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleCreate} className="space-y-3 py-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs">First Name</Label>
-                <Input
-                  required
-                  value={createForm.firstName}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, firstName: e.target.value }))}
-                  placeholder="Tunde"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">Last Name</Label>
-                <Input
-                  required
-                  value={createForm.lastName}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, lastName: e.target.value }))}
-                  placeholder="Adeyemi"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">Email</Label>
-                <Input
-                  type="email"
-                  required
-                  value={createForm.email}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="rider@kerma.cash"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">Phone Number</Label>
-                <Input
-                  required
-                  value={createForm.phone}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))}
-                  placeholder="08012345678"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <Label className="text-xs">Temporary Password (min 8 chars)</Label>
-                <Input
-                  type="text"
-                  required
-                  minLength={8}
-                  value={createForm.password}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
-                  placeholder="Set initial login password for rider"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">Vehicle Type</Label>
-                <Select
-                  value={createForm.vehicleType}
-                  onValueChange={(v) => setCreateForm((p) => ({ ...p, vehicleType: v }))}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Bike">Motorbike / Dispatch Bike</SelectItem>
-                    <SelectItem value="Car">Car</SelectItem>
-                    <SelectItem value="Van">Delivery Van</SelectItem>
-                    <SelectItem value="Truck">Fuel / Gas Truck</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label className="text-xs">Plate Number</Label>
-                <Input
-                  value={createForm.vehiclePlate}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, vehiclePlate: e.target.value.toUpperCase() }))}
-                  placeholder="LAG-123-XY"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <Label className="text-xs">Operating Zone / Hub</Label>
-                <Input
-                  value={createForm.zone}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, zone: e.target.value }))}
-                  placeholder="e.g. Lekki / Victoria Island / Ikeja"
-                />
-              </div>
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={saving} className="bg-[#ea580c] hover:bg-[#c2410c] text-white">
-                {saving ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : null}
-                Create Rider Account
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Edit Rider Dialog */}
-      <Dialog open={!!editDriver} onOpenChange={(open) => !open && setEditDriver(null)}>
-        <DialogContent className="max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle>Edit Rider Profile</DialogTitle>
-            <DialogDescription>
-              {editDriver?.first_name} {editDriver?.last_name} ({editDriver?.email})
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 py-1">
-            <div>
-              <Label className="text-xs">Duty Status</Label>
-              <Select
-                value={editForm.availabilityStatus}
-                onValueChange={(v) => setEditForm((p) => ({ ...p, availabilityStatus: v as typeof p.availabilityStatus }))}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="online">Online</SelectItem>
-                  <SelectItem value="busy">Busy</SelectItem>
-                  <SelectItem value="offline">Offline</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="text-xs">Vehicle Type</Label>
-              <Select
-                value={editForm.vehicleType}
-                onValueChange={(v) => setEditForm((p) => ({ ...p, vehicleType: v }))}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Bike">Motorbike / Dispatch Bike</SelectItem>
-                  <SelectItem value="Car">Car</SelectItem>
-                  <SelectItem value="Van">Delivery Van</SelectItem>
-                  <SelectItem value="Truck">Fuel / Gas Truck</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="text-xs">Plate Number</Label>
-              <Input
-                value={editForm.vehiclePlate}
-                onChange={(e) => setEditForm((p) => ({ ...p, vehiclePlate: e.target.value.toUpperCase() }))}
-              />
-            </div>
-            <div>
-              <Label className="text-xs">Phone</Label>
-              <Input
-                value={editForm.phone}
-                onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
-              />
-            </div>
-            <div>
-              <Label className="text-xs">Operating Zone</Label>
-              <Input
-                value={editForm.zone}
-                onChange={(e) => setEditForm((p) => ({ ...p, zone: e.target.value }))}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
-              <div>
-                <p className="text-xs font-bold text-slate-800">Account Active</p>
-                <p className="text-[11px] text-slate-500">Disable to temporarily suspend this rider</p>
-              </div>
-              <Switch
-                checked={editForm.isActive}
-                onCheckedChange={(checked) => setEditForm((p) => ({ ...p, isActive: checked }))}
-              />
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDriver(null)}>Cancel</Button>
-            <Button onClick={() => void handleSaveEdit()} disabled={saving} className="bg-[#ea580c] hover:bg-[#c2410c] text-white">
-              {saving ? 'Saving...' : 'Save Changes'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };

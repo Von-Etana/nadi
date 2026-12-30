@@ -268,12 +268,12 @@ const Login = () => {
               </p>
 
               <p className="text-center mt-3 text-sm text-[#666]">
-                Admin access?{' '}
+                Delivery rider?{' '}
                 <Link
-                  to="/admin/login"
-                  className="text-[#0f172a] font-semibold hover:underline"
+                  to="/driver/login"
+                  className="text-[#ea580c] font-semibold hover:underline"
                 >
-                  Sign in as admin
+                  Rider Login
                 </Link>
               </p>
             </>

@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const bcrypt = require('bcryptjs');
 const axios = require('axios');
 const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
@@ -914,6 +915,122 @@ router.patch('/driver/profile', auth, authorize('driver', 'admin', 'super_admin'
   } catch (error) {
     logger.error('Update driver profile error:', error);
     res.status(500).json({ success: false, message: 'Failed to update rider profile' });
+  }
+});
+
+// @route   POST /api/v1/logistics/driver/onboarding/complete
+// @desc    Complete rider first-login onboarding (password setup, vehicle/ID verification, agreement)
+// @access  Private (Driver / Admin)
+router.post('/driver/onboarding/complete', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
+  try {
+    const {
+      currentPassword,
+      newPassword,
+      phone,
+      vehicleType,
+      vehiclePlate,
+      zone,
+      emergencyContactName,
+      emergencyContactPhone,
+      licensePhotoUrl,
+      profilePhotoUrl,
+      acceptedAgreement
+    } = req.body;
+
+    if (acceptedAgreement !== true) {
+      return res.status(400).json({ success: false, message: 'You must accept the Kerma Rider Safety & Delivery Agreement' });
+    }
+    if (!sanitizeText(phone) || !sanitizeText(vehicleType) || !sanitizeText(vehiclePlate)) {
+      return res.status(400).json({ success: false, message: 'Phone number, vehicle type, and plate number are required' });
+    }
+
+    const { data: userRow, error: fetchErr } = await supabase
+      .from('users')
+      .select('id, password, phone, preferences')
+      .eq('id', req.user.id)
+      .single();
+
+    if (fetchErr || !userRow) {
+      return res.status(404).json({ success: false, message: 'Rider account not found' });
+    }
+
+    const prefs = userRow.preferences && typeof userRow.preferences === 'object' ? { ...userRow.preferences } : {};
+    const currentProfile = prefs.driverProfile && typeof prefs.driverProfile === 'object' ? { ...prefs.driverProfile } : {};
+
+    const updates = {
+      phone: sanitizeText(phone),
+      updated_at: new Date().toISOString()
+    };
+
+    // Require password change if mustChangePassword is set or newPassword is supplied
+    if (currentProfile.mustChangePassword || newPassword) {
+      if (!newPassword || String(newPassword).length < 8) {
+        return res.status(400).json({ success: false, message: 'New password must be at least 8 characters' });
+      }
+      if (!currentPassword) {
+        return res.status(400).json({ success: false, message: 'Please enter the temporary password provided by Admin' });
+      }
+      const match = await bcrypt.compare(String(currentPassword), userRow.password);
+      if (!match) {
+        return res.status(400).json({ success: false, message: 'Current temporary password is incorrect' });
+      }
+      updates.password = await bcrypt.hash(String(newPassword), 12);
+    }
+
+    let safeLicenseUrl = currentProfile.licensePhotoUrl || null;
+    if (licensePhotoUrl) {
+      const check = validateSafeAssetRef(licensePhotoUrl, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!check.ok) {
+        return res.status(400).json({ success: false, message: `License/ID photo invalid: ${check.message}` });
+      }
+      safeLicenseUrl = check.value;
+    }
+
+    let safeProfileUrl = currentProfile.profilePhotoUrl || null;
+    if (profilePhotoUrl) {
+      const check = validateSafeAssetRef(profilePhotoUrl, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!check.ok) {
+        return res.status(400).json({ success: false, message: `Profile photo invalid: ${check.message}` });
+      }
+      safeProfileUrl = check.value;
+      updates.avatar = safeProfileUrl;
+    }
+
+    const nextProfile = {
+      ...currentProfile,
+      availabilityStatus: 'online',
+      vehicleType: sanitizeText(vehicleType),
+      vehiclePlate: sanitizeText(vehiclePlate).toUpperCase(),
+      zone: sanitizeText(zone || currentProfile.zone || ''),
+      emergencyContactName: sanitizeText(emergencyContactName || currentProfile.emergencyContactName || ''),
+      emergencyContactPhone: sanitizeText(emergencyContactPhone || currentProfile.emergencyContactPhone || ''),
+      licensePhotoUrl: safeLicenseUrl,
+      profilePhotoUrl: safeProfileUrl,
+      acceptedAgreementAt: new Date().toISOString(),
+      onboardingCompleted: true,
+      mustChangePassword: false,
+      onboardingCompletedAt: new Date().toISOString(),
+      lastActiveAt: new Date().toISOString()
+    };
+
+    prefs.driverProfile = nextProfile;
+    updates.preferences = prefs;
+
+    const { error: saveErr } = await supabase
+      .from('users')
+      .update(updates)
+      .eq('id', req.user.id);
+
+    if (saveErr) throw saveErr;
+
+    res.json({
+      success: true,
+      message: 'Onboarding completed! You are now online and ready to receive deliveries.',
+      profile: nextProfile
+    });
+  } catch (error) {
+    logger.error('Driver onboarding completion error:', error);
+    res.status(500).json({ success: false, message: 'Failed to complete rider onboarding' });
   }
 });
 

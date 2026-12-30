@@ -700,6 +700,8 @@ export const adminApi = {
     vehicleType?: string;
     vehiclePlate?: string;
     zone?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
   }) {
     return httpClient.post('/admin/drivers', data);
   },
@@ -1052,6 +1054,22 @@ export const driverApi = {
 
   async declineTask(id: string, data: { module: 'logistics' | 'fuel'; reason?: string }) {
     return httpClient.post(`/logistics/driver/tasks/${id}/decline`, data);
+  },
+
+  async completeOnboarding(data: {
+    currentPassword?: string;
+    newPassword?: string;
+    phone: string;
+    vehicleType: string;
+    vehiclePlate: string;
+    zone?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    licensePhotoUrl?: string;
+    profilePhotoUrl?: string;
+    acceptedAgreement: boolean;
+  }) {
+    return httpClient.post('/logistics/driver/onboarding/complete', data);
   }
 };
 

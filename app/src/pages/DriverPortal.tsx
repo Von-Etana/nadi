@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { driverApi } from '@/services/api';
+import { RiderOnboardingView } from '@/components/driver/RiderOnboardingView';
 import {
+  ArrowLeft,
   Camera,
   CheckCircle,
   ExternalLink,
@@ -24,14 +26,6 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter
-} from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 
@@ -99,21 +93,20 @@ export const DriverPortal: React.FC = () => {
   const [search, setSearch] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
-  // Duty status & stats
+  // Duty status, onboarding & stats
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>('online');
   const [dutySaving, setDutySaving] = useState(false);
-  const [vehicleSummary, setVehicleSummary] = useState<string>('');
+  const [driverProfile, setDriverProfile] = useState<Record<string, any> | null>(null);
   const [completedToday, setCompletedToday] = useState<number>(0);
   const knownActiveIdsRef = useRef<Set<string> | null>(null);
 
-  // Delivery POD Modal State
+  // Full-page sub-views (NO nested dialogs/modals)
   const [podTask, setPodTask] = useState<DriverTask | null>(null);
   const [podUrl, setPodUrl] = useState('');
   const [podNote, setPodNote] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const podFileRef = useRef<HTMLInputElement | null>(null);
 
-  // Decline / Release Modal State
   const [declineTask, setDeclineTask] = useState<DriverTask | null>(null);
   const [declineReason, setDeclineReason] = useState('');
 
@@ -124,17 +117,16 @@ export const DriverPortal: React.FC = () => {
       if (res.data?.success) {
         const nextTasks: DriverTask[] = res.data.tasks || [];
         setTasks(nextTasks);
-        if (res.data.profile?.availabilityStatus) {
-          setDutyStatus(res.data.profile.availabilityStatus);
+        if (res.data.profile) {
+          setDriverProfile(res.data.profile);
+          if (res.data.profile.availabilityStatus) {
+            setDutyStatus(res.data.profile.availabilityStatus);
+          }
         }
-        const vType = res.data.profile?.vehicleType || '';
-        const vPlate = res.data.profile?.vehiclePlate || '';
-        setVehicleSummary([vType, vPlate].filter(Boolean).join(' · '));
         if (typeof res.data.stats?.completedToday === 'number') {
           setCompletedToday(res.data.stats.completedToday);
         }
 
-        // Notify rider when a new active task arrives during background polling
         const nextActiveIds = new Set(
           nextTasks
             .filter((t) => !['delivered', 'completed', 'cancelled', 'failed'].includes(t.status))
@@ -252,6 +244,171 @@ export const DriverPortal: React.FC = () => {
     }
   };
 
+  // Full-page Onboarding Flow for newly admin-created riders
+  if (!loading && driverProfile && driverProfile.onboardingCompleted === false && user?.role === 'driver') {
+    const riderName = user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : (user?.email || 'Rider');
+    return (
+      <RiderOnboardingView
+        riderName={riderName}
+        riderEmail={user?.email || ''}
+        initialPhone={user?.phone || ''}
+        initialProfile={driverProfile}
+        onCompleted={() => loadTasks(false)}
+        onLogout={() => {
+          logout();
+          navigate('/driver/login');
+        }}
+      />
+    );
+  }
+
+  // Full-page Proof of Delivery View (no nested modal)
+  if (podTask) {
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 pb-12">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 shadow-sm">
+          <div className="max-w-2xl mx-auto flex items-center gap-3">
+            <Button variant="ghost" size="sm" onClick={() => setPodTask(null)} className="gap-1.5 text-slate-700">
+              <ArrowLeft className="w-4 h-4" />
+              Back to Runs
+            </Button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold truncate">Proof of Delivery</h1>
+              <p className="text-[11px] text-slate-500 font-mono truncate">Order #{podTask.orderNumber}</p>
+            </div>
+          </div>
+        </header>
+
+        <main className="max-w-2xl mx-auto px-4 pt-5">
+          <Card className="rounded-2xl border-slate-200 shadow-sm">
+            <CardContent className="p-5 sm:p-6 space-y-5">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs space-y-1">
+                <p className="font-bold text-slate-900">{podTask.customerName}</p>
+                <p className="text-slate-600">{podTask.deliveryAddress}</p>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-xs font-semibold">Delivery Photo</Label>
+                <input
+                  ref={podFileRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => void handlePodPhotoSelected(e)}
+                  className="hidden"
+                />
+                {podUrl && podUrl.startsWith('data:image/') ? (
+                  <div className="relative rounded-xl overflow-hidden border border-slate-200">
+                    <img src={podUrl} alt="POD preview" className="w-full max-h-64 object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setPodUrl('')}
+                      className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-black"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={compressingPhoto}
+                    onClick={() => podFileRef.current?.click()}
+                    className="w-full h-24 rounded-xl border-dashed border-2 border-slate-300 text-xs font-semibold flex flex-col gap-1.5 hover:border-[#ea580c] hover:text-[#ea580c]"
+                  >
+                    {compressingPhoto ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}
+                    <span>{compressingPhoto ? 'Processing photo...' : 'Take Delivery Photo / Upload Image'}</span>
+                  </Button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Recipient Name / Delivery Note</Label>
+                <Input
+                  value={podNote}
+                  onChange={(e) => setPodNote(e.target.value)}
+                  placeholder="e.g. Handed to Chinedu at main gate"
+                  className="h-11 rounded-xl text-xs"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 pt-2">
+                <Button variant="outline" onClick={() => setPodTask(null)} className="sm:flex-1 h-11 rounded-xl">
+                  Cancel
+                </Button>
+                <Button
+                  disabled={actionLoading || compressingPhoto}
+                  onClick={() => void handleUpdateStatus(podTask, 'delivered', { proofUrl: podUrl, note: podNote })}
+                  className="sm:flex-1 h-11 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold"
+                >
+                  {actionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <CheckCircle className="h-4 w-4 mr-1.5" />}
+                  Confirm Delivery &amp; Close
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </main>
+      </div>
+    );
+  }
+
+  // Full-page Release / Return to Queue View (no nested modal)
+  if (declineTask) {
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 pb-12">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 shadow-sm">
+          <div className="max-w-2xl mx-auto flex items-center gap-3">
+            <Button variant="ghost" size="sm" onClick={() => setDeclineTask(null)} className="gap-1.5 text-slate-700">
+              <ArrowLeft className="w-4 h-4" />
+              Back to Runs
+            </Button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold truncate">Release Order to Dispatch Queue</h1>
+              <p className="text-[11px] text-slate-500 font-mono truncate">Order #{declineTask.orderNumber}</p>
+            </div>
+          </div>
+        </header>
+
+        <main className="max-w-2xl mx-auto px-4 pt-5">
+          <Card className="rounded-2xl border-slate-200 shadow-sm">
+            <CardContent className="p-5 sm:p-6 space-y-4">
+              <p className="text-xs text-slate-600">
+                Order <strong>#{declineTask.orderNumber}</strong> will be returned to Admin so another rider can be assigned immediately.
+              </p>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Reason for Releasing</Label>
+                <Textarea
+                  value={declineReason}
+                  onChange={(e) => setDeclineReason(e.target.value)}
+                  placeholder="e.g. Vehicle issue, outside coverage zone, unable to reach pickup..."
+                  className="rounded-xl text-xs"
+                  rows={4}
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 pt-2">
+                <Button variant="outline" onClick={() => setDeclineTask(null)} className="sm:flex-1 h-11 rounded-xl">
+                  Keep Order
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={actionLoading}
+                  onClick={() => void handleDeclineSubmit()}
+                  className="sm:flex-1 h-11 rounded-xl font-bold"
+                >
+                  {actionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <RotateCcw className="h-4 w-4 mr-1.5" />}
+                  Release Order
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </main>
+      </div>
+    );
+  }
+
+  const vehicleSummary = [driverProfile?.vehicleType, driverProfile?.vehiclePlate].filter(Boolean).join(' · ');
   const activeTasks = tasks.filter((t) => !['delivered', 'completed', 'cancelled', 'failed'].includes(t.status));
   const completedTasks = tasks.filter((t) => ['delivered', 'completed', 'cancelled', 'failed'].includes(t.status));
 
@@ -581,7 +738,11 @@ export const DriverPortal: React.FC = () => {
                         {['in_transit', 'dispatched'].includes(task.status) && (
                           <Button
                             disabled={actionLoading}
-                            onClick={() => setPodTask(task)}
+                            onClick={() => {
+                              setPodTask(task);
+                              setPodUrl('');
+                              setPodNote('');
+                            }}
                             className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold"
                           >
                             <CheckCircle className="h-4 w-4 mr-1.5" />
@@ -641,119 +802,6 @@ export const DriverPortal: React.FC = () => {
           </div>
         )}
       </main>
-
-      {/* Proof of Delivery (POD) Dialog with Mobile Camera Capture */}
-      <Dialog open={!!podTask} onOpenChange={(open) => !open && setPodTask(null)}>
-        <DialogContent className="max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle>Proof of Delivery (POD)</DialogTitle>
-            <DialogDescription>
-              Snap a delivery photo and record recipient details before closing order #{podTask?.orderNumber}.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label className="text-xs font-semibold">Delivery Photo</Label>
-              <input
-                ref={podFileRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(e) => void handlePodPhotoSelected(e)}
-                className="hidden"
-              />
-              {podUrl && podUrl.startsWith('data:image/') ? (
-                <div className="relative rounded-xl overflow-hidden border border-slate-200">
-                  <img src={podUrl} alt="POD preview" className="w-full max-h-48 object-cover" />
-                  <button
-                    type="button"
-                    onClick={() => setPodUrl('')}
-                    className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-black"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={compressingPhoto}
-                  onClick={() => podFileRef.current?.click()}
-                  className="w-full h-12 rounded-xl border-dashed border-2 border-slate-300 text-xs font-semibold gap-2 hover:border-[#ea580c] hover:text-[#ea580c]"
-                >
-                  {compressingPhoto ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-                  {compressingPhoto ? 'Processing photo...' : 'Take Delivery Photo / Upload Image'}
-                </Button>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Recipient Name / Delivery Note</Label>
-              <Input
-                value={podNote}
-                onChange={(e) => setPodNote(e.target.value)}
-                placeholder="e.g. Handed to Chinedu at main gate"
-                className="rounded-xl text-xs"
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="flex flex-col gap-2 sm:flex-row">
-            <Button variant="outline" onClick={() => setPodTask(null)} className="rounded-xl">
-              Cancel
-            </Button>
-            <Button
-              disabled={actionLoading || compressingPhoto}
-              onClick={() => {
-                if (podTask) {
-                  void handleUpdateStatus(podTask, 'delivered', { proofUrl: podUrl, note: podNote });
-                }
-              }}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold"
-            >
-              {actionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <CheckCircle className="h-4 w-4 mr-1" />}
-              Confirm Delivery &amp; Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Release / Return to Queue Dialog */}
-      <Dialog open={!!declineTask} onOpenChange={(open) => !open && setDeclineTask(null)}>
-        <DialogContent className="max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle>Release Order to Dispatch Queue</DialogTitle>
-            <DialogDescription>
-              Order #{declineTask?.orderNumber} will be returned to Admin so another rider can be assigned.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label className="text-xs font-semibold">Reason</Label>
-            <Textarea
-              value={declineReason}
-              onChange={(e) => setDeclineReason(e.target.value)}
-              placeholder="e.g. Vehicle issue, outside coverage zone, unable to reach pickup..."
-              className="rounded-xl text-xs"
-              rows={3}
-            />
-          </div>
-          <DialogFooter className="flex flex-col gap-2 sm:flex-row">
-            <Button variant="outline" onClick={() => setDeclineTask(null)} className="rounded-xl">
-              Keep Order
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={actionLoading}
-              onClick={() => void handleDeclineSubmit()}
-              className="rounded-xl font-semibold"
-            >
-              {actionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <RotateCcw className="h-4 w-4 mr-1" />}
-              Release Order
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };

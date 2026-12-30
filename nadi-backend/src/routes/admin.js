@@ -526,6 +526,12 @@ router.get('/drivers', async (req, res) => {
         vehicleType: profile.vehicleType || 'Bike',
         vehiclePlate: profile.vehiclePlate || '',
         zone: profile.zone || '',
+        emergencyContactName: profile.emergencyContactName || '',
+        emergencyContactPhone: profile.emergencyContactPhone || '',
+        onboardingCompleted: profile.onboardingCompleted !== false,
+        mustChangePassword: Boolean(profile.mustChangePassword),
+        onboardingCompletedAt: profile.onboardingCompletedAt || null,
+        licensePhotoUrl: profile.licensePhotoUrl || null,
         lastActiveAt: profile.lastActiveAt || d.updated_at || d.created_at,
         activeRuns: activeMap.get(d.id) || 0,
         completedRuns: completedMap.get(d.id) || 0,
@@ -553,6 +559,8 @@ router.post('/drivers', async (req, res) => {
     const vehicleType = String(req.body.vehicleType || 'Bike').trim();
     const vehiclePlate = String(req.body.vehiclePlate || '').trim().toUpperCase();
     const zone = String(req.body.zone || '').trim();
+    const emergencyContactName = String(req.body.emergencyContactName || '').trim();
+    const emergencyContactPhone = String(req.body.emergencyContactPhone || '').trim();
 
     if (!firstName || !lastName || !email || !phone) {
       return res.status(400).json({ success: false, message: 'First name, last name, email, and phone are required' });
@@ -577,10 +585,15 @@ router.post('/drivers', async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 12);
     const referralCode = `DRV${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
     const driverProfile = {
-      availabilityStatus: 'online',
+      availabilityStatus: 'offline',
       vehicleType,
       vehiclePlate,
       zone,
+      emergencyContactName,
+      emergencyContactPhone,
+      onboardingCompleted: false,
+      mustChangePassword: true,
+      onboardedByAdminAt: new Date().toISOString(),
       lastActiveAt: new Date().toISOString()
     };
 
