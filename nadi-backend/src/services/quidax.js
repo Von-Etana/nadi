@@ -433,7 +433,7 @@ class QuidaxService {
       const resolvedNetwork = network ? String(network).toLowerCase() : (coin === 'usdt' ? 'trc20' : undefined);
       const payload = {
         currency: coin,
-        amount: amount,
+        amount: String(amount),
         fund_uid: address,
         transaction_note: 'Kerma Crypto Withdrawal',
         ...(resolvedNetwork ? { network: resolvedNetwork } : {}),
@@ -443,9 +443,22 @@ class QuidaxService {
       const res = await this.client.post(`/users/${quidaxUserId}/withdraws`, payload);
       return res.data;
     } catch (err) {
-      logger.error(`Quidax createWithdrawal error: ${err.response?.data || err.message}`);
+      logger.error(
+        `Quidax createWithdrawal error (${err.response?.status || 'no-status'}): ${JSON.stringify(err.response?.data || err.message)}`
+      );
       throw err;
     }
+  }
+
+  /**
+   * Fetch recent withdrawals for a Quidax sub-user
+   */
+  async getWithdrawals(quidaxUserId, { currency } = {}) {
+    this.ensureConfigured();
+    const params = currency ? { currency: String(currency).toLowerCase() } : {};
+    const res = await this.client.get(`/users/${quidaxUserId}/withdraws`, { params });
+    const data = this.normalizeApiData(res);
+    return Array.isArray(data) ? data : [];
   }
 
   /**

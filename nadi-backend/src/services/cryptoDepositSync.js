@@ -167,23 +167,100 @@ async function syncUserCryptoDeposits(userId) {
     }
   }
 
+  // 3. Reconcile any pending crypto withdrawals against Quidax (completes confirmed payouts and refunds failed/missing ones)
+  let refundedWithdrawals = 0;
+  let completedWithdrawals = 0;
+  try {
+    const { data: pendingWths } = await supabase
+      .from('transactions')
+      .select('id, reference, amount, currency, status, provider, metadata, crypto_details, created_at')
+      .eq('user_id', userId)
+      .eq('category', 'crypto')
+      .eq('type', 'withdrawal')
+      .in('status', ['pending', 'processing']);
+
+    if (Array.isArray(pendingWths) && pendingWths.length > 0) {
+      const providerWithdrawals = await quidaxService.getWithdrawals(quidaxUserId).catch(() => []);
+      const doneStates = new Set(['done', 'completed', 'confirmed', 'successful', 'accepted']);
+      const failedStates = new Set(['failed', 'rejected', 'cancelled', 'canceled', 'errored']);
+
+      for (const tx of pendingWths) {
+        const sym = String(tx.crypto_details?.symbol || tx.metadata?.symbol || tx.currency || '').toLowerCase();
+        const qty = Number(tx.crypto_details?.quantity || tx.amount || 0);
+        const providerRef = tx.provider?.reference ? String(tx.provider.reference) : null;
+        const ageMs = Date.now() - new Date(tx.created_at).getTime();
+
+        let match = providerWithdrawals.find(
+          (w) => (providerRef && String(w.id) === providerRef) || (tx.reference && w.reference === tx.reference)
+        );
+
+        if (!match && providerRef) {
+          match = await quidaxService.getWithdrawal(quidaxUserId, providerRef).catch(() => null);
+        }
+
+        if (match) {
+          const wState = String(match.status || match.state || '').toLowerCase();
+          if (doneStates.has(wState)) {
+            await supabase
+              .from('transactions')
+              .update({
+                status: 'completed',
+                completed_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                metadata: { ...(tx.metadata || {}), txid: match.txid || match.hash || tx.metadata?.txid || null }
+              })
+              .eq('id', tx.id);
+            completedWithdrawals += 1;
+          } else if (failedStates.has(wState) && sym && qty > 0) {
+            await supabase.rpc('refund_crypto_withdrawal', {
+              p_tx_id: tx.id,
+              p_user_id: userId,
+              p_symbol: sym,
+              p_amount: qty,
+              p_reason: match.reason || `Provider withdrawal ${wState}`
+            });
+            refundedWithdrawals += 1;
+          }
+        } else if (!providerRef && ageMs > 90 * 1000 && sym && qty > 0) {
+          // Withdrawal was never accepted by Quidax (no provider reference and absent from Quidax list) — refund safely
+          await supabase.rpc('refund_crypto_withdrawal', {
+            p_tx_id: tx.id,
+            p_user_id: userId,
+            p_symbol: sym,
+            p_amount: qty,
+            p_reason: 'Withdrawal was not received by crypto provider; automatically refunded'
+          });
+          refundedWithdrawals += 1;
+        }
+      }
+    }
+  } catch (wErr) {
+    logger.warn(`Pending crypto withdrawal reconciliation warning for user ${userId}: ${wErr.message}`);
+  }
+
   return {
     success: true,
     creditedCount,
     pendingCount,
     checkedCount: deposits.length,
     credited,
+    refundedWithdrawals,
+    completedWithdrawals,
     providerBalances,
     ...(pendingDeposits.length > 0 ? { pendingDeposits } : {}),
     ...(errors.length > 0 ? { warnings: errors } : {}),
     message:
       creditedCount > 0
         ? `Credited ${creditedCount} new crypto deposit${creditedCount > 1 ? 's' : ''}!`
-        : errors.length > 0
-          ? `Deposit detected on provider but could not be credited: ${errors[0].message}`
-          : pendingCount > 0
-            ? `Found ${pendingCount} incoming deposit${pendingCount > 1 ? 's' : ''} still awaiting blockchain confirmations.`
-            : 'Your crypto deposits are up to date.'
+        : refundedWithdrawals > 0
+          ? `Refunded ${refundedWithdrawals} undelivered crypto withdrawal${refundedWithdrawals > 1 ? 's' : ''} back to your balance.`
+          : completedWithdrawals > 0
+            ? `Confirmed ${completedWithdrawals} completed crypto withdrawal${completedWithdrawals > 1 ? 's' : ''}.`
+            : errors.length > 0
+              ? `Deposit detected on provider but could not be credited: ${errors[0].message}`
+              : pendingCount > 0
+                ? `Found ${pendingCount} incoming deposit${pendingCount > 1 ? 's' : ''} still awaiting blockchain confirmations.`
+                : 'Your crypto deposits and withdrawals are up to date.'
   };
 }
 
