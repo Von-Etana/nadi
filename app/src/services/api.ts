@@ -686,6 +686,35 @@ export const adminApi = {
     return httpClient.post(`/admin/users/${encodeURIComponent(userId)}/sync-crypto-deposits`, {});
   },
 
+  // Rider / Driver Fleet
+  async getDrivers() {
+    return httpClient.get('/admin/drivers');
+  },
+
+  async createDriver(data: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+    password: string;
+    vehicleType?: string;
+    vehiclePlate?: string;
+    zone?: string;
+  }) {
+    return httpClient.post('/admin/drivers', data);
+  },
+
+  async updateDriver(id: string, data: {
+    vehicleType?: string;
+    vehiclePlate?: string;
+    zone?: string;
+    availabilityStatus?: 'online' | 'busy' | 'offline';
+    isActive?: boolean;
+    phone?: string;
+  }) {
+    return httpClient.patch(`/admin/drivers/${encodeURIComponent(id)}`, data);
+  },
+
   // Gift Cards
   async getGiftCardSales(params?: { status?: string }) {
     const query = new URLSearchParams(params as any).toString();
@@ -1004,8 +1033,25 @@ export const driverApi = {
     return httpClient.get('/logistics/driver/tasks');
   },
 
+  async getProfile() {
+    return httpClient.get('/logistics/driver/profile');
+  },
+
+  async updateProfile(data: {
+    availabilityStatus?: 'online' | 'busy' | 'offline';
+    vehicleType?: string;
+    vehiclePlate?: string;
+    zone?: string;
+  }) {
+    return httpClient.patch('/logistics/driver/profile', data);
+  },
+
   async updateTask(id: string, data: { status: string; note?: string; proofUrl?: string; module?: 'logistics' | 'fuel' }) {
     return httpClient.patch(`/logistics/driver/tasks/${id}`, data);
+  },
+
+  async declineTask(id: string, data: { module: 'logistics' | 'fuel'; reason?: string }) {
+    return httpClient.post(`/logistics/driver/tasks/${id}/decline`, data);
   }
 };
 

@@ -24,7 +24,12 @@ export default function ProtectedRoute({ children, requireAdmin = false, allowed
   }
 
   if (!isAuthenticated || !user) {
-    return <Navigate to={requireAdmin ? '/admin/login' : '/login'} state={{ from: location }} replace />;
+    const loginPath = requireAdmin
+      ? '/admin/login'
+      : allowedRoles?.includes('driver')
+        ? '/driver/login'
+        : '/login';
+    return <Navigate to={loginPath} state={{ from: location }} replace />;
   }
 
   if (requireAdmin && !['admin', 'super_admin'].includes(user.role || '')) {

@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const bcrypt = require('bcryptjs');
 
 const supabase = require('../utils/supabase');
 const { auth, authorize } = require('../middleware/auth');
@@ -458,6 +459,240 @@ router.put('/users/:id', async (req, res) => {
 });
 
 const { syncUserCryptoDeposits } = require('../services/cryptoDepositSync');
+
+// -------------------------------------------------------------
+// RIDER / DRIVER FLEET MANAGEMENT
+// -------------------------------------------------------------
+
+// @route   GET /api/v1/admin/drivers
+// @desc    List all registered riders/drivers with live duty status and active/completed workload
+// @access  Admin
+router.get('/drivers', async (req, res) => {
+  try {
+    const { data: drivers, error } = await supabase
+      .from('users')
+      .select('id, first_name, last_name, email, phone, role, is_active, preferences, created_at, updated_at')
+      .eq('role', 'driver')
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+
+    const list = drivers || [];
+    const identifiers = list.flatMap((d) => [d.id, d.email]).filter(Boolean);
+
+    const activeMap = new Map();
+    const completedMap = new Map();
+    const terminalStatuses = new Set(['delivered', 'completed', 'cancelled', 'failed']);
+
+    if (identifiers.length > 0) {
+      const [logisticsRes, fuelRes] = await Promise.all([
+        supabase
+          .from('logistics_orders')
+          .select('id, assigned_to, status')
+          .in('assigned_to', identifiers),
+        supabase
+          .from('fuel_orders')
+          .select('id, assigned_driver, status')
+          .in('assigned_driver', identifiers)
+      ]);
+
+      const countOrder = (assignee, status) => {
+        if (!assignee) return;
+        const matched = list.find((d) => d.id === assignee || d.email === assignee);
+        if (!matched) return;
+        if (terminalStatuses.has(String(status || '').toLowerCase())) {
+          if (['delivered', 'completed'].includes(String(status || '').toLowerCase())) {
+            completedMap.set(matched.id, (completedMap.get(matched.id) || 0) + 1);
+          }
+        } else {
+          activeMap.set(matched.id, (activeMap.get(matched.id) || 0) + 1);
+        }
+      };
+
+      (logisticsRes.data || []).forEach((o) => countOrder(o.assigned_to, o.status));
+      (fuelRes.data || []).forEach((o) => countOrder(o.assigned_driver, o.status));
+    }
+
+    const enriched = list.map((d) => {
+      const profile = d.preferences?.driverProfile || {};
+      return {
+        id: d.id,
+        first_name: d.first_name,
+        last_name: d.last_name,
+        email: d.email,
+        phone: d.phone,
+        is_active: d.is_active !== false,
+        availabilityStatus: profile.availabilityStatus || 'offline',
+        vehicleType: profile.vehicleType || 'Bike',
+        vehiclePlate: profile.vehiclePlate || '',
+        zone: profile.zone || '',
+        lastActiveAt: profile.lastActiveAt || d.updated_at || d.created_at,
+        activeRuns: activeMap.get(d.id) || 0,
+        completedRuns: completedMap.get(d.id) || 0,
+        created_at: d.created_at
+      };
+    });
+
+    res.json({ success: true, drivers: enriched });
+  } catch (error) {
+    logger.error('Admin list drivers error:', error);
+    res.status(500).json({ success: false, message: 'Failed to load riders' });
+  }
+});
+
+// @route   POST /api/v1/admin/drivers
+// @desc    Onboard/create a new rider/driver account directly from Admin
+// @access  Admin
+router.post('/drivers', async (req, res) => {
+  try {
+    const firstName = String(req.body.firstName || req.body.first_name || '').trim();
+    const lastName = String(req.body.lastName || req.body.last_name || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const phone = String(req.body.phone || '').trim();
+    const password = String(req.body.password || '').trim();
+    const vehicleType = String(req.body.vehicleType || 'Bike').trim();
+    const vehiclePlate = String(req.body.vehiclePlate || '').trim().toUpperCase();
+    const zone = String(req.body.zone || '').trim();
+
+    if (!firstName || !lastName || !email || !phone) {
+      return res.status(400).json({ success: false, message: 'First name, last name, email, and phone are required' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ success: false, message: 'Temporary password must be at least 8 characters' });
+    }
+
+    const { data: existing } = await supabase
+      .from('users')
+      .select('id, role')
+      .eq('email', email)
+      .maybeSingle();
+
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: 'A user with this email already exists. You can promote them to Driver from User Management.'
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+    const referralCode = `DRV${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    const driverProfile = {
+      availabilityStatus: 'online',
+      vehicleType,
+      vehiclePlate,
+      zone,
+      lastActiveAt: new Date().toISOString()
+    };
+
+    const { data: created, error: createErr } = await supabase
+      .from('users')
+      .insert({
+        first_name: firstName,
+        last_name: lastName,
+        email,
+        phone,
+        password: hashedPassword,
+        role: 'driver',
+        is_email_verified: true,
+        is_active: true,
+        referral_code: referralCode,
+        preferences: {
+          currency: 'NGN',
+          language: 'en',
+          notifications: { email: true, sms: true, push: true, marketing: false },
+          driverProfile
+        }
+      })
+      .select('id, first_name, last_name, email, phone, role, is_active, preferences, created_at')
+      .single();
+
+    if (createErr) throw createErr;
+
+    await supabase.from('wallets').insert({ user_id: created.id }).catch(() => undefined);
+
+    await logAdminAction(req, 'driver_onboarded', 'user', created.id, {
+      email,
+      vehicleType,
+      vehiclePlate,
+      zone
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Rider ${firstName} ${lastName} onboarded successfully`,
+      driver: {
+        id: created.id,
+        first_name: created.first_name,
+        last_name: created.last_name,
+        email: created.email,
+        phone: created.phone,
+        is_active: created.is_active !== false,
+        ...driverProfile,
+        activeRuns: 0,
+        completedRuns: 0,
+        created_at: created.created_at
+      }
+    });
+  } catch (error) {
+    logger.error('Admin create driver error:', error);
+    res.status(500).json({ success: false, message: 'Failed to create rider account' });
+  }
+});
+
+// @route   PATCH /api/v1/admin/drivers/:id
+// @desc    Update rider vehicle profile, availability, or active status
+// @access  Admin
+router.patch('/drivers/:id', async (req, res) => {
+  try {
+    const { data: driver, error: fetchErr } = await supabase
+      .from('users')
+      .select('id, role, is_active, phone, preferences')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (fetchErr || !driver) {
+      return res.status(404).json({ success: false, message: 'Rider not found' });
+    }
+
+    const prefs = driver.preferences && typeof driver.preferences === 'object' ? { ...driver.preferences } : {};
+    const currentProfile = prefs.driverProfile && typeof prefs.driverProfile === 'object' ? { ...prefs.driverProfile } : {};
+
+    if (req.body.vehicleType !== undefined) currentProfile.vehicleType = String(req.body.vehicleType).trim();
+    if (req.body.vehiclePlate !== undefined) currentProfile.vehiclePlate = String(req.body.vehiclePlate).trim().toUpperCase();
+    if (req.body.zone !== undefined) currentProfile.zone = String(req.body.zone).trim();
+    if (['online', 'busy', 'offline'].includes(req.body.availabilityStatus)) {
+      currentProfile.availabilityStatus = req.body.availabilityStatus;
+      currentProfile.lastActiveAt = new Date().toISOString();
+    }
+
+    prefs.driverProfile = currentProfile;
+
+    const updates = {
+      preferences: prefs,
+      updated_at: new Date().toISOString()
+    };
+    if (typeof req.body.isActive === 'boolean') updates.is_active = req.body.isActive;
+    if (typeof req.body.phone === 'string' && req.body.phone.trim()) updates.phone = req.body.phone.trim();
+
+    const { error: saveErr } = await supabase
+      .from('users')
+      .update(updates)
+      .eq('id', driver.id);
+
+    if (saveErr) throw saveErr;
+
+    await logAdminAction(req, 'driver_updated', 'user', driver.id, {
+      availabilityStatus: currentProfile.availabilityStatus,
+      vehicleType: currentProfile.vehicleType,
+      isActive: updates.is_active
+    });
+
+    res.json({ success: true, message: 'Rider profile updated', driverProfile: currentProfile });
+  } catch (error) {
+    logger.error('Admin update driver error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update rider' });
+  }
+});
 
 // @route   POST /api/v1/admin/users/:id/sync-crypto-deposits
 // @desc    Reconcile a customer's confirmed Quidax deposits & sub-account wallet balances
@@ -1395,6 +1630,31 @@ router.patch('/fuel/orders/:id/status', async (req, res) => {
       message: fuelStatusMessage(status, order.order_number),
       related_to: { table: 'fuel_orders', id: order.id }
     }).catch(err => logger.error('Fuel admin status notification error:', err));
+
+    // Notify assigned rider if newly assigned or reassigned
+    const effectiveDriver = assignedTo || null;
+    if (effectiveDriver && effectiveDriver !== order.assigned_driver) {
+      try {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveDriver);
+        const { data: riderRow } = await supabase
+          .from('users')
+          .select('id')
+          .eq(isUuid ? 'id' : 'email', effectiveDriver)
+          .maybeSingle();
+
+        if (riderRow?.id) {
+          await createNotification({
+            user_id: riderRow.id,
+            type: 'logistics',
+            title: 'New Fuel Delivery Assigned',
+            message: `Fuel/Gas order ${order.order_number} has been assigned to you. Open the Rider Portal to proceed.`,
+            related_to: { table: 'fuel_orders', id: order.id }
+          }).catch(() => undefined);
+        }
+      } catch {
+        // Non-blocking rider notification lookup
+      }
+    }
 
     res.json({
       success: true,

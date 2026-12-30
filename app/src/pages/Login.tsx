@@ -9,7 +9,7 @@ import { useAuth } from '@/contexts/AuthContext';
 const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, resetAuth, isAuthenticated } = useAuth();
+  const { login, resetAuth, isAuthenticated, user } = useAuth();
 
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -33,12 +33,16 @@ const Login = () => {
     resetAuth().catch(() => undefined);
   }, [resetAuth]);
 
-  // Only redirect to dashboard if the user explicitly logged in on this page
+  // Only redirect after explicit login on this page; route drivers straight to /driver
   useEffect(() => {
     if (isAuthenticated && didLoginRef.current && !requires2FA) {
-      navigate(fromPath, { replace: true });
+      const target =
+        user?.role === 'driver' && fromPath === '/dashboard'
+          ? '/driver'
+          : fromPath;
+      navigate(target, { replace: true });
     }
-  }, [isAuthenticated, requires2FA, navigate, fromPath]);
+  }, [isAuthenticated, requires2FA, navigate, fromPath, user?.role]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

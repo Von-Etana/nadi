@@ -77,9 +77,10 @@ import { adminApi } from '@/services/api';
 import { AdminLoansPanel } from '@/components/admin/AdminLoansPanel';
 import { AdminCustomerDetailView } from '@/components/admin/AdminCustomerDetailView';
 import { AdminSupportDetailView } from '@/components/admin/AdminSupportDetailView';
+import { AdminRidersPanel, type AdminDriver } from '@/components/admin/AdminRidersPanel';
 import { supabase } from '@/lib/supabase';
 
-type AdminTab = 'dashboard' | 'operations' | 'loans' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
+type AdminTab = 'dashboard' | 'operations' | 'loans' | 'support' | 'giftcards' | 'delivery' | 'fuel' | 'riders' | 'users' | 'transactions' | 'reports' | 'audit' | 'settings';
 type ManualModule = 'giftcards' | 'logistics' | 'fuel';
 type UserSummary = {
   first_name?: string;
@@ -411,6 +412,7 @@ const AdminDashboard = () => {
     note: ''
   });
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [drivers, setDrivers] = useState<AdminDriver[]>([]);
   const [broadcastForm, setBroadcastForm] = useState({
     title: '',
     message: '',
@@ -428,6 +430,7 @@ const AdminDashboard = () => {
     { id: 'giftcards', label: 'Gift Cards', icon: Gift },
     { id: 'delivery', label: 'Delivery', icon: Truck },
     { id: 'fuel', label: 'Fuel & Gas', icon: Fuel },
+    { id: 'riders', label: 'Riders', icon: Truck },
     { id: 'users', label: 'Users', icon: Users },
     { id: 'transactions', label: 'Transactions', icon: Wallet },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -448,7 +451,8 @@ const AdminDashboard = () => {
         settingsRes,
         supportRes,
         reportsRes,
-        auditRes
+        auditRes,
+        driversRes
       ] = await Promise.all([
         adminApi.getDashboardStats(),
         adminApi.getOperationOrders(),
@@ -459,7 +463,8 @@ const AdminDashboard = () => {
         adminApi.getSettings(),
         adminApi.getSupportTickets({ limit: 100 }),
         adminApi.getReportsOverview({ days: 90 }),
-        adminApi.getAuditLogs({ limit: 100 })
+        adminApi.getAuditLogs({ limit: 100 }),
+        adminApi.getDrivers().catch(() => ({ data: { drivers: [] } }))
       ]);
 
       setStats(statsRes.data?.stats || {});
@@ -468,6 +473,7 @@ const AdminDashboard = () => {
       setFuelOrders(fuelRes.data?.orders || []);
       setUsers(usersRes.data?.users || []);
       setTransactions(txRes.data?.transactions || []);
+      setDrivers(driversRes?.data?.drivers || []);
       setSettings(settingsRes.data?.settings || {});
       setSupportTickets(supportRes.data?.tickets || []);
       setReports(reportsRes.data || {});
@@ -1386,6 +1392,21 @@ const AdminDashboard = () => {
                                       {getDeliveryActionLabel(status)}
                                     </Button>
                                   )}
+                                  {!terminal && ['accepted', 'picked_up'].includes(status) && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setStatusDialog({ open: true, order: order.raw, module: 'logistics' });
+                                        setNextStatus('accepted');
+                                        setAssignedTo(String(rawValue(order.raw, 'assigned_to') || ''));
+                                        setAdminNote('');
+                                        setProofUrl('');
+                                      }}
+                                    >
+                                      Reassign Rider
+                                    </Button>
+                                  )}
                                   {!terminal && ['pending', 'order_created', 'accepted'].includes(status) && (
                                     <Button size="sm" variant="destructive" onClick={() => {
                                       setStatusDialog({ open: true, order: order.raw, module: 'logistics' });
@@ -1405,6 +1426,10 @@ const AdminDashboard = () => {
                     </CardContent>
                   </Card>
                 </div>
+              )}
+
+              {activeTab === 'riders' && (
+                <AdminRidersPanel drivers={drivers} onRefresh={loadAdminData} />
               )}
 
               {activeTab === 'fuel' && (
@@ -2399,19 +2424,36 @@ const AdminDashboard = () => {
           <div className="space-y-3">
             <div><Label>Status</Label><Select value={nextStatus} onValueChange={setNextStatus}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{statusDialog.module === 'logistics' ? (<><SelectItem value="accepted">Accepted</SelectItem><SelectItem value="picked_up">Picked Up</SelectItem><SelectItem value="in_transit">In Transit</SelectItem><SelectItem value="delivered">Delivered</SelectItem><SelectItem value="cancelled">Cancelled</SelectItem></>) : (<><SelectItem value="accepted">Accepted</SelectItem><SelectItem value="dispatched">Dispatched</SelectItem><SelectItem value="delivered">Delivered</SelectItem><SelectItem value="cancelled">Cancelled</SelectItem></>)}</SelectContent></Select></div>
             <div>
-              <Label>Assigned driver / operator</Label>
-              {users.some((u) => u.role === 'driver') && (
-                <Select value={users.some((u) => u.email === assignedTo || u.id === assignedTo) ? assignedTo : 'custom'} onValueChange={(val) => { if (val !== 'custom') setAssignedTo(val); }}>
-                  <SelectTrigger className="mb-2"><SelectValue placeholder="Select registered driver" /></SelectTrigger>
+              <Label>Assign Rider / Driver</Label>
+              {drivers.length > 0 ? (
+                <Select
+                  value={drivers.some((d) => d.email === assignedTo || d.id === assignedTo) ? assignedTo : 'custom'}
+                  onValueChange={(val) => {
+                    if (val !== 'custom') setAssignedTo(val);
+                  }}
+                >
+                  <SelectTrigger className="mb-2">
+                    <SelectValue placeholder="Choose a registered Kerma rider" />
+                  </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="custom">Custom / Manual entry</SelectItem>
-                    {users.filter((u) => u.role === 'driver').map((driver) => (
-                      <SelectItem key={driver.id} value={driver.email || driver.id}>{userName(driver)} ({driver.email || driver.id})</SelectItem>
-                    ))}
+                    {drivers.filter((d) => d.is_active).map((driver) => {
+                      const label = `${driver.first_name || ''} ${driver.last_name || ''}`.trim() || driver.email;
+                      const dot = driver.availabilityStatus === 'online' ? '🟢' : driver.availabilityStatus === 'busy' ? '🟡' : '⚪';
+                      return (
+                        <SelectItem key={driver.id} value={driver.email || driver.id}>
+                          {dot} {label} · {driver.vehicleType || 'Bike'} ({driver.activeRuns} active)
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
+              ) : (
+                <p className="text-[11px] text-amber-700 mb-1.5">
+                  No riders onboarded yet. Add one in the <strong>Riders</strong> tab or enter an operator email below.
+                </p>
               )}
-              <Input value={assignedTo} onChange={(event) => setAssignedTo(event.target.value)} placeholder="Driver, dispatcher, or operator email" />
+              <Input value={assignedTo} onChange={(event) => setAssignedTo(event.target.value)} placeholder="Rider email or ID" />
             </div>
             <div><Label>Proof URL</Label><Input value={proofUrl} onChange={(event) => setProofUrl(event.target.value)} placeholder="Optional delivery proof link" /></div>
             <div><Label>Note</Label><Textarea value={adminNote} onChange={(event) => setAdminNote(event.target.value)} placeholder="Customer-visible update or internal proof note" /></div>

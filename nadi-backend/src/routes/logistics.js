@@ -1,5 +1,7 @@
 const express = require('express');
 const router = express.Router();
+const axios = require('axios');
+const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
 
 const supabase = require('../utils/supabase');
@@ -10,6 +12,33 @@ const quidaxService = require('../services/quidax');
 const logger = require('../utils/logger');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
 const { validateSafeAssetRef } = require('../utils/uploadGuard');
+
+router.get('/place-suggestions', auth, rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false }), async (req, res) => {
+  const input = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (input.length < 3 || input.length > 120) {
+    return res.status(400).json({ success: false, message: 'Enter at least three address characters.' });
+  }
+  const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
+  if (!key) return res.status(503).json({ success: false, message: 'Live place suggestions are not configured.' });
+  try {
+    const response = await axios.post('https://places.googleapis.com/v1/places:autocomplete', {
+      input,
+      includedRegionCodes: ['ng'],
+      languageCode: 'en'
+    }, {
+      headers: { 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'suggestions.placePrediction.text.text', 'Content-Type': 'application/json' },
+      timeout: 8000
+    });
+    const suggestions = (response.data?.suggestions || [])
+      .map(item => item.placePrediction?.text?.text)
+      .filter(value => typeof value === 'string' && value.trim())
+      .slice(0, 5);
+    return res.json({ success: true, suggestions });
+  } catch (error) {
+    logger.warn('Place suggestions unavailable:', error.response?.status || error.message);
+    return res.status(503).json({ success: false, message: 'Live place suggestions are temporarily unavailable.' });
+  }
+});
 
 const DISPATCHABLE_STATUSES = ['accepted', 'picked_up', 'in_transit', 'delivered', 'cancelled'];
 const TERMINAL_STATUSES = ['cancelled', 'delivered'];
@@ -495,26 +524,50 @@ router.post('/shipments/:id/assign', auth, authorize('admin', 'super_admin'), as
       });
     }
 
-    if (!['pending','order_created','created','accepted'].includes(order.status)) {
+    if (!['pending', 'order_created', 'created', 'accepted', 'picked_up'].includes(order.status)) {
       return res.status(400).json({
         success: false,
         message: `Shipment cannot be assigned because its status is already: ${order.status}`
       });
     }
 
+    // Best-effort lookup of the assigned rider to enrich tracking & notify them
+    let riderUser = null;
+    try {
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assignedTo);
+      const { data: foundRider } = await supabase
+        .from('users')
+        .select('id, first_name, last_name, email, phone, preferences')
+        .eq(isUuid ? 'id' : 'email', assignedTo)
+        .maybeSingle();
+      if (foundRider?.id) riderUser = foundRider;
+    } catch {
+      // Non-blocking lookup
+    }
+
+    const riderDisplayName = riderUser
+      ? `${riderUser.first_name || ''} ${riderUser.last_name || ''}`.trim() || riderUser.email
+      : assignedTo;
+    const isReassignment = Boolean(order.assigned_to && order.assigned_to !== assignedTo);
+    const nextStatus = order.status === 'picked_up' ? 'picked_up' : 'accepted';
+
     const tracking = appendTrackingEvent(
       order.tracking,
-      'accepted',
-      notes || `Shipment assigned to ${assignedTo}`,
+      nextStatus,
+      notes || (isReassignment ? `Shipment reassigned to ${riderDisplayName}` : `Shipment assigned to ${riderDisplayName}`),
       {
         assigned_to: assignedTo,
+        riderName: riderDisplayName,
+        riderPhone: riderUser?.phone || null,
+        vehicleType: riderUser?.preferences?.driverProfile?.vehicleType || null,
+        vehiclePlate: riderUser?.preferences?.driverProfile?.vehiclePlate || null,
         actor: req.user?.role || 'admin'
       }
     );
 
     const updates = {
       assigned_to: assignedTo,
-      status: 'accepted',
+      status: nextStatus,
       tracking,
       updated_at: new Date().toISOString()
     };
@@ -537,14 +590,24 @@ router.post('/shipments/:id/assign', auth, authorize('admin', 'super_admin'), as
     await createNotification({
       user_id: order.user_id,
       type: 'order',
-      title: 'Shipment Assigned',
-      message: `Your shipment order ${order.order_number} has been assigned and is awaiting pickup.`,
+      title: isReassignment ? 'Rider Reassigned' : 'Shipment Assigned',
+      message: `Your shipment order ${order.order_number} has been assigned to ${riderDisplayName} and is awaiting pickup.`,
       related_to: { table: 'logistics_orders', id: order.id }
     }).catch(err => logger.error('Shipment assignment notification error:', err));
 
+    if (riderUser?.id) {
+      await createNotification({
+        user_id: riderUser.id,
+        type: 'logistics',
+        title: isReassignment ? 'Delivery Reassigned to You' : 'New Delivery Assigned',
+        message: `Order ${order.order_number} (${order.delivery?.address || 'See address'}) has been assigned to you.`,
+        related_to: { table: 'logistics_orders', id: order.id }
+      }).catch(err => logger.warn('Rider assignment notification warning:', err));
+    }
+
     res.json({
       success: true,
-      message: 'Shipment assigned successfully',
+      message: isReassignment ? 'Shipment reassigned successfully' : 'Shipment assigned successfully',
       shipment
     });
   } catch (error) {
@@ -749,10 +812,164 @@ router.get('/driver/tasks', auth, authorize('driver', 'admin', 'super_admin'), a
     // Sort by creation descending
     tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    res.json({ success: true, tasks });
+    // Fetch rider availability/profile + daily stats (non-blocking)
+    let driverProfile = { availabilityStatus: 'online', vehicleType: 'Bike', vehiclePlate: '', zone: '' };
+    try {
+      const { data: meRow } = await supabase
+        .from('users')
+        .select('preferences')
+        .eq('id', req.user.id)
+        .maybeSingle();
+      if (meRow?.preferences?.driverProfile) {
+        driverProfile = { ...driverProfile, ...meRow.preferences.driverProfile };
+      }
+    } catch {
+      // Keep default profile
+    }
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const activeCount = tasks.filter((t) => !['delivered', 'completed', 'cancelled', 'failed'].includes(t.status)).length;
+    const completedAll = tasks.filter((t) => ['delivered', 'completed'].includes(t.status));
+    const completedToday = completedAll.filter((t) => new Date(t.proofOfDelivery?.submittedAt || t.createdAt) >= startOfToday).length;
+
+    res.json({
+      success: true,
+      tasks,
+      profile: driverProfile,
+      stats: {
+        activeCount,
+        completedToday,
+        totalCompleted: completedAll.length
+      }
+    });
   } catch (error) {
     logger.error('Driver tasks fetch error:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch driver tasks' });
+  }
+});
+
+// @route   GET /api/v1/logistics/driver/profile
+// @desc    Get rider duty status and vehicle profile
+// @access  Private (Driver / Admin)
+router.get('/driver/profile', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
+  try {
+    const { data: userRow, error } = await supabase
+      .from('users')
+      .select('id, first_name, last_name, email, phone, preferences')
+      .eq('id', req.user.id)
+      .maybeSingle();
+
+    if (error) throw error;
+    const profile = userRow?.preferences?.driverProfile || {
+      availabilityStatus: 'online',
+      vehicleType: 'Bike',
+      vehiclePlate: '',
+      zone: ''
+    };
+    res.json({ success: true, profile });
+  } catch (error) {
+    logger.error('Get driver profile error:', error);
+    res.status(500).json({ success: false, message: 'Failed to load rider profile' });
+  }
+});
+
+// @route   PATCH /api/v1/logistics/driver/profile
+// @desc    Update rider duty status (online/busy/offline) and vehicle details
+// @access  Private (Driver / Admin)
+router.patch('/driver/profile', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
+  try {
+    const { availabilityStatus, vehicleType, vehiclePlate, zone } = req.body;
+    if (availabilityStatus && !['online', 'busy', 'offline'].includes(availabilityStatus)) {
+      return res.status(400).json({ success: false, message: 'Invalid availability status' });
+    }
+
+    const { data: userRow, error: fetchErr } = await supabase
+      .from('users')
+      .select('preferences')
+      .eq('id', req.user.id)
+      .single();
+
+    if (fetchErr) throw fetchErr;
+
+    const prefs = userRow?.preferences && typeof userRow.preferences === 'object' ? { ...userRow.preferences } : {};
+    const nextProfile = {
+      ...(prefs.driverProfile || {}),
+      ...(availabilityStatus ? { availabilityStatus } : {}),
+      ...(vehicleType !== undefined ? { vehicleType: sanitizeText(vehicleType) } : {}),
+      ...(vehiclePlate !== undefined ? { vehiclePlate: sanitizeText(vehiclePlate).toUpperCase() } : {}),
+      ...(zone !== undefined ? { zone: sanitizeText(zone) } : {}),
+      lastActiveAt: new Date().toISOString()
+    };
+
+    prefs.driverProfile = nextProfile;
+    const { error: saveErr } = await supabase
+      .from('users')
+      .update({ preferences: prefs, updated_at: new Date().toISOString() })
+      .eq('id', req.user.id);
+
+    if (saveErr) throw saveErr;
+
+    res.json({ success: true, message: 'Duty status updated', profile: nextProfile });
+  } catch (error) {
+    logger.error('Update driver profile error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update rider profile' });
+  }
+});
+
+// @route   POST /api/v1/logistics/driver/tasks/:id/decline
+// @desc    Release/return an assigned delivery back to the admin dispatch queue before pickup
+// @access  Private (Driver / Admin)
+router.post('/driver/tasks/:id/decline', auth, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const moduleName = req.body.module === 'fuel' ? 'fuel' : 'logistics';
+    const reason = sanitizeText(req.body.reason) || 'Rider unable to fulfill order';
+
+    const table = moduleName === 'fuel' ? 'fuel_orders' : 'logistics_orders';
+    const assignmentCol = moduleName === 'fuel' ? 'assigned_driver' : 'assigned_to';
+
+    const { data: order, error: fetchErr } = await supabase
+      .from(table)
+      .select('*')
+      .eq('id', id)
+      .in(assignmentCol, [req.user.id, req.user.email].filter(Boolean))
+      .maybeSingle();
+
+    if (fetchErr || !order) {
+      return res.status(404).json({ success: false, message: 'Assigned task not found' });
+    }
+
+    if (!['pending', 'accepted', 'order_created', 'created'].includes(order.status)) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot release order after it has been ${order.status.replace('_', ' ')}`
+      });
+    }
+
+    const riderName = `${req.user.first_name || ''} ${req.user.last_name || ''}`.trim() || req.user.email;
+    const updates = {
+      [assignmentCol]: null,
+      status: 'pending',
+      tracking: appendTrackingEvent(order.tracking, 'pending', `Returned to dispatch queue by ${riderName}: ${reason}`, {
+        actor: req.user.id,
+        declinedBy: riderName,
+        reason
+      }),
+      updated_at: new Date().toISOString()
+    };
+
+    const { error: updateErr } = await supabase
+      .from(table)
+      .update(updates)
+      .eq('id', id);
+
+    if (updateErr) throw updateErr;
+
+    res.json({ success: true, message: 'Order returned to dispatch queue' });
+  } catch (error) {
+    logger.error('Driver decline task error:', error);
+    res.status(500).json({ success: false, message: 'Failed to release delivery task' });
   }
 });
 
