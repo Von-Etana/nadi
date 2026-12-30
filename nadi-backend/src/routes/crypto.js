@@ -10,6 +10,7 @@ const quidaxService = require('../services/quidax');
 const { createNotification } = require('../services/notification');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
 const { getCryptoSettings, getResolvedMarketRates } = require('../services/cryptoPricing');
+const { syncUserCryptoDeposits } = require('../services/cryptoDepositSync');
 const {
   SUPPORTED_CRYPTO_SYMBOLS,
   CRYPTO_NETWORKS,
@@ -855,102 +856,8 @@ router.post('/withdraw', auth, [
 // @access  Private
 router.post('/sync-deposits', auth, async (req, res) => {
   try {
-    const { data: userProfile, error: userErr } = await supabase
-      .from('users')
-      .select('preferences')
-      .eq('id', req.user.id)
-      .maybeSingle();
-
-    if (userErr) throw userErr;
-
-    const quidaxUserId = userProfile?.preferences?.quidaxUserId;
-    if (!quidaxUserId) {
-      return res.json({
-        success: true,
-        creditedCount: 0,
-        message: 'No crypto deposit wallet initialized yet.'
-      });
-    }
-
-    const deposits = await quidaxService.getDeposits(quidaxUserId);
-    const confirmedStates = new Set(['accepted', 'completed', 'confirmed', 'done', 'successful', 'checked']);
-
-    logger.info(
-      `Crypto deposit sync for user ${req.user.id} (quidax ${quidaxUserId}): found ${deposits.length} provider deposits`,
-      {
-        summary: deposits.slice(0, 10).map((d) => ({
-          id: d?.id,
-          currency: d?.currency,
-          amount: d?.amount,
-          status: d?.status || d?.state
-        }))
-      }
-    );
-
-    let creditedCount = 0;
-    let pendingCount = 0;
-    const credited = [];
-    const pendingDeposits = [];
-    const errors = [];
-
-    for (const dep of deposits) {
-      const symbol = String(dep?.currency || '').trim().toLowerCase();
-      const amount = Number(dep?.amount);
-      const depositId = dep?.id ? String(dep.id) : null;
-      const state = String(dep?.status || dep?.state || '').trim().toLowerCase();
-      const txHash = dep?.txid || dep?.hash || dep?.transaction_hash || null;
-
-      if (!SUPPORTED_CRYPTO_SYMBOLS.includes(symbol)) continue;
-      if (!Number.isFinite(amount) || amount <= 0 || !depositId) continue;
-
-      if (state && !confirmedStates.has(state)) {
-        pendingCount += 1;
-        pendingDeposits.push({ depositId, symbol: symbol.toUpperCase(), amount, status: state });
-        continue;
-      }
-
-      const { data: result, error: rpcErr } = await supabase.rpc('process_crypto_deposit', {
-        p_provider_user_id: String(quidaxUserId),
-        p_deposit_id: depositId,
-        p_symbol: symbol,
-        p_amount: amount,
-        p_hash: txHash ? String(txHash) : null
-      });
-
-      if (rpcErr || !result?.success) {
-        logger.warn(`Crypto deposit sync failed for deposit ${depositId} (${symbol}): ${rpcErr?.message || 'RPC rejected'}`);
-        errors.push({ depositId, symbol, message: rpcErr?.message || 'Could not credit deposit' });
-        continue;
-      }
-
-      if (!result.already_processed) {
-        creditedCount += 1;
-        credited.push({ depositId, symbol: symbol.toUpperCase(), amount, txHash });
-        await createNotification({
-          user: req.user.id,
-          type: 'transaction',
-          title: `${symbol.toUpperCase()} Deposit Credited`,
-          message: `Your deposit of ${amount} ${symbol.toUpperCase()} has been credited to your Kerma crypto wallet.`,
-          relatedTo: result.tx_id ? { table: 'transactions', id: result.tx_id } : undefined
-        }).catch(() => undefined);
-      }
-    }
-
-    res.json({
-      success: true,
-      creditedCount,
-      pendingCount,
-      checkedCount: deposits.length,
-      credited,
-      ...(pendingDeposits.length > 0 ? { pendingDeposits } : {}),
-      ...(errors.length > 0 ? { warnings: errors } : {}),
-      message:
-        creditedCount > 0
-          ? `Credited ${creditedCount} new crypto deposit${creditedCount > 1 ? 's' : ''}!`
-          : pendingCount > 0
-            ? `Found ${pendingCount} incoming deposit${pendingCount > 1 ? 's' : ''} still awaiting blockchain confirmations.`
-            : 'Your crypto deposits are up to date.'
-    });
+    const summary = await syncUserCryptoDeposits(req.user.id);
+    res.json(summary);
   } catch (error) {
     logger.error('Sync crypto deposits error:', error);
     res.status(500).json({

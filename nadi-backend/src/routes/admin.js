@@ -457,6 +457,24 @@ router.put('/users/:id', async (req, res) => {
   }
 });
 
+const { syncUserCryptoDeposits } = require('../services/cryptoDepositSync');
+
+// @route   POST /api/v1/admin/users/:id/sync-crypto-deposits
+// @desc    Reconcile a customer's confirmed Quidax deposits & sub-account wallet balances
+// @access  Admin
+router.post('/users/:id/sync-crypto-deposits', async (req, res) => {
+  try {
+    const summary = await syncUserCryptoDeposits(req.params.id);
+    res.json(summary);
+  } catch (error) {
+    logger.error('Admin sync crypto deposits error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to sync customer crypto deposits'
+    });
+  }
+});
+
 // @route   POST /api/v1/admin/users/:id/reset-pin
 // @desc    Clear user's transaction PIN so they can set a new one
 // @access  Admin

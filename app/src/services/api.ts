@@ -682,6 +682,10 @@ export const adminApi = {
     return httpClient.patch(`/admin/transactions/${id}/status`, data);
   },
 
+  async syncUserCryptoDeposits(userId: string) {
+    return httpClient.post(`/admin/users/${encodeURIComponent(userId)}/sync-crypto-deposits`, {});
+  },
+
   // Gift Cards
   async getGiftCardSales(params?: { status?: string }) {
     const query = new URLSearchParams(params as any).toString();

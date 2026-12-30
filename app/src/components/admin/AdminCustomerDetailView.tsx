@@ -93,6 +93,7 @@ export const AdminCustomerDetailView = ({
   onUpdated
 }: AdminCustomerDetailViewProps) => {
   const [loading, setLoading] = useState(true);
+  const [syncingCrypto, setSyncingCrypto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<any>(null);
 
@@ -390,20 +391,54 @@ export const AdminCustomerDetailView = ({
 
         <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-5">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-              <span>Crypto Holdings</span>
-              <Coins className="h-4 w-4 text-amber-600" />
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+              <span className="inline-flex items-center gap-1.5">
+                <Coins className="h-4 w-4 text-amber-600" />
+                Crypto Holdings
+              </span>
+              <button
+                type="button"
+                disabled={syncingCrypto}
+                onClick={async () => {
+                  try {
+                    setSyncingCrypto(true);
+                    const res = await adminApi.syncUserCryptoDeposits(userId);
+                    if (res.data?.success) {
+                      if (res.data.creditedCount > 0) {
+                        toast.success(res.data.message || `Credited ${res.data.creditedCount} deposit(s)!`);
+                        await fetchDetail();
+                        onUpdated();
+                      } else if (Array.isArray(res.data.warnings) && res.data.warnings.length > 0) {
+                        toast.error(res.data.message || res.data.warnings[0]?.message || 'Sync warning');
+                      } else {
+                        toast.info(res.data.message || 'Crypto balances are up to date.');
+                      }
+                    } else {
+                      toast.error(res.error || 'Could not sync crypto deposits');
+                    }
+                  } catch {
+                    toast.error('Could not sync crypto deposits');
+                  } finally {
+                    setSyncingCrypto(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#ea580c] text-[10px] font-bold transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3 w-3 ${syncingCrypto ? 'animate-spin' : ''}`} />
+                {syncingCrypto ? 'Syncing...' : 'Sync Crypto'}
+              </button>
             </div>
             <div className="mt-2 space-y-1 text-xs">
-              {['btc', 'eth', 'usdt'].map((sym) => {
+              {['btc', 'eth', 'usdt', 'usdc', 'sol', 'bnb'].map((sym) => {
                 const avail = Number(cryptoBalances.find((c: any) => String(c.symbol).toLowerCase() === sym)?.balance || 0);
                 const locked = Number(lockedCrypto.find((c: any) => String(c.symbol).toLowerCase() === sym)?.balance || 0);
+                const dec = sym === 'usdt' || sym === 'usdc' ? 2 : 6;
                 return (
                   <div key={sym} className="flex items-center justify-between">
                     <span className="font-bold uppercase text-slate-600">{sym}</span>
                     <span className="font-mono text-slate-900">
-                      {avail.toFixed(sym === 'usdt' ? 2 : 6)}
-                      {locked > 0 && <span className="text-amber-700 ml-1">(+{locked.toFixed(sym === 'usdt' ? 2 : 4)} locked)</span>}
+                      {avail.toFixed(dec)}
+                      {locked > 0 && <span className="text-amber-700 ml-1">(+{locked.toFixed(4)} locked)</span>}
                     </span>
                   </div>
                 );

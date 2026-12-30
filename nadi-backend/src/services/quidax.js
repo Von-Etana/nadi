@@ -467,6 +467,11 @@ class QuidaxService {
         this.client.get(`/users/${quidaxUserId}/deposits`, {
           params: { currency: sym, state: 'accepted' }
         })
+      ),
+      ...currenciesToQuery.map((sym) =>
+        this.client.get(`/users/${quidaxUserId}/deposits`, {
+          params: { currency: sym, state: 'done' }
+        })
       )
     ];
 
@@ -489,6 +494,16 @@ class QuidaxService {
     }
 
     return Array.from(byId.values());
+  }
+
+  /**
+   * Fetch live wallet balances for a Quidax sub-user
+   */
+  async getWallets(quidaxUserId) {
+    this.ensureConfigured();
+    const res = await this.client.get(`/users/${quidaxUserId}/wallets`);
+    const data = this.normalizeApiData(res);
+    return Array.isArray(data) ? data : [];
   }
 
   /**
