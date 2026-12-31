@@ -7,12 +7,116 @@ const { auth } = require('../middleware/auth');
 const { createNotification } = require('../services/notification');
 const reloadly = require('../services/reloadly');
 const flutterwaveBills = require('../services/flutterwaveBills');
+const quidax = require('../services/quidax');
 const logger = require('../utils/logger');
 const { verifyUserTransactionPin } = require('../utils/pinGuard');
+
+const SUPPORTED_CRYPTO_COINS = ['btc', 'eth', 'usdt', 'usdc', 'sol', 'bnb'];
 
 function isDeterministicProviderRejection(err) {
   const status = err?.response?.status;
   return Boolean(err?.response && status >= 400 && status < 500);
+}
+
+async function debitUtilityWallet({
+  userId,
+  amount,
+  paymentMethod = 'wallet',
+  cryptoCoin = 'usdt',
+  reference,
+  type,
+  description,
+  metadata = {},
+  details = {}
+}) {
+  const method = String(paymentMethod || 'wallet').toLowerCase();
+  if (!['wallet', 'crypto'].includes(method)) {
+    return { ok: false, status: 400, message: 'Invalid payment method' };
+  }
+
+  if (method === 'crypto') {
+    const selectedCoin = String(cryptoCoin || '').toLowerCase();
+    if (!SUPPORTED_CRYPTO_COINS.includes(selectedCoin)) {
+      return { ok: false, status: 400, message: 'Unsupported crypto asset for bill payment' };
+    }
+
+    let rate = 0;
+    try {
+      const liveRates = await quidax.getLiveRates();
+      rate = Number(liveRates?.[selectedCoin]);
+    } catch (rateErr) {
+      logger.error('Crypto rate lookup failed for utility payment:', rateErr.message);
+      return { ok: false, status: 503, message: 'Crypto market rates are temporarily unavailable. Please try again.' };
+    }
+
+    if (!Number.isFinite(rate) || rate <= 0) {
+      return { ok: false, status: 503, message: `Live NGN rate for ${selectedCoin.toUpperCase()} is currently unavailable.` };
+    }
+
+    const cryptoQty = Number((Number(amount) / rate).toFixed(8));
+    if (!Number.isFinite(cryptoQty) || cryptoQty <= 0) {
+      return { ok: false, status: 400, message: 'Calculated crypto amount is too small for this payment.' };
+    }
+
+    const { data: txResult, error: dbErr } = await supabase.rpc('execute_crypto_debit', {
+      p_user_id: userId,
+      p_symbol: selectedCoin,
+      p_amount_crypto: cryptoQty,
+      p_amount_naira: Number(amount),
+      p_ref: reference,
+      p_type: type,
+      p_category: 'utility',
+      p_description: description,
+      p_metadata: { ...metadata, paymentMethod: 'crypto', cryptoCoin: selectedCoin, cryptoQty },
+      p_details: details
+    });
+
+    if (dbErr || !txResult?.success) {
+      logger.error('Crypto debit execution error:', dbErr);
+      return { ok: false, status: 400, message: dbErr ? dbErr.message : 'Insufficient crypto balance' };
+    }
+
+    return { ok: true, txId: txResult.tx_id, paymentMethod: 'crypto', cryptoCoin: selectedCoin, cryptoQty };
+  }
+
+  const { data: txResult, error: dbErr } = await supabase.rpc('execute_wallet_debit', {
+    p_user_id: userId,
+    p_amount: amount,
+    p_ref: reference,
+    p_type: type,
+    p_category: 'utility',
+    p_description: description,
+    p_metadata: metadata,
+    p_details: details
+  });
+
+  if (dbErr || !txResult?.success) {
+    logger.error('Wallet debit execution error:', dbErr);
+    return { ok: false, status: 400, message: dbErr ? dbErr.message : 'Debit failed' };
+  }
+
+  return { ok: true, txId: txResult.tx_id, paymentMethod: 'wallet', cryptoCoin: null, cryptoQty: 0 };
+}
+
+async function refundUtilityWallet({ txId, userId, amount, paymentMethod, cryptoCoin, cryptoQty, reason }) {
+  if (paymentMethod === 'crypto') {
+    const { error: refundErr } = await supabase.rpc('refund_crypto_debit', {
+      p_tx_id: txId,
+      p_user_id: userId,
+      p_symbol: cryptoCoin,
+      p_amount_crypto: cryptoQty,
+      p_reason: reason
+    });
+    return { ok: !refundErr, error: refundErr };
+  }
+
+  const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
+    p_tx_id: txId,
+    p_user_id: userId,
+    p_amount: amount,
+    p_reason: reason
+  });
+  return { ok: !refundErr && Boolean(refundRes?.success), error: refundErr };
 }
 
 /**
@@ -341,7 +445,7 @@ router.post('/pay', auth, [
       });
     }
 
-    const { category, provider, customerReference, amount, metadata = {}, transactionPin } = req.body;
+    const { category, provider, customerReference, amount, metadata = {}, transactionPin, paymentMethod = 'wallet', cryptoCoin = 'usdt' } = req.body;
     const providerStr = String(provider || '').trim();
     const isFlutterwaveBiller = Boolean(flutterwaveBills.parseFlwProviderId(providerStr));
 
@@ -378,31 +482,31 @@ router.post('/pay', auth, [
       logger.warn('Failed to fetch billers list for description mapping');
     }
 
-    // Execute atomic DB wallet debit and transaction insertion
-    const { data: txResult, error: dbErr } = await supabase.rpc('execute_wallet_debit', {
-      p_user_id: req.user.id,
-      p_amount: amount,
-      p_ref: reference,
-      p_type: 'utility_payment',
-      p_category: 'utility',
-      p_description: `${providerName} ${category} payment`,
-      p_metadata: safeMetadata,
-      p_details: {
+    // Execute atomic DB wallet debit (Naira or Crypto) and transaction insertion
+    const debit = await debitUtilityWallet({
+      userId: req.user.id,
+      amount,
+      paymentMethod,
+      cryptoCoin,
+      reference,
+      type: 'utility_payment',
+      description: `${providerName} ${category} payment`,
+      metadata: safeMetadata,
+      details: {
         provider,
         serviceType: category,
         customerReference
       }
     });
 
-    if (dbErr || !txResult?.success) {
-      logger.error('Wallet debit execution error:', dbErr);
-      return res.status(400).json({
+    if (!debit.ok) {
+      return res.status(debit.status || 400).json({
         success: false,
-        message: dbErr ? dbErr.message : 'Debit failed'
+        message: debit.message || 'Debit failed'
       });
     }
 
-    const txId = txResult.tx_id;
+    const txId = debit.txId;
 
     try {
       let token = null;
@@ -443,11 +547,14 @@ router.post('/pay', auth, [
       }
 
       // Create notification
+      const paidSummary = debit.paymentMethod === 'crypto'
+        ? `${debit.cryptoQty} ${debit.cryptoCoin.toUpperCase()} (₦${Number(amount).toLocaleString()})`
+        : `₦${Number(amount).toLocaleString()}`;
       await createNotification({
         user_id: req.user.id,
         type: 'transaction',
         title: 'Payment Successful',
-        message: `Your ${providerName} payment of ₦${amount.toLocaleString()} was successful`,
+        message: `Your ${providerName} payment of ${paidSummary} was successful`,
         related_to: { table: 'transactions', id: txId }
       }).catch(err => logger.error('Failed to create notification:', err));
 
@@ -458,26 +565,34 @@ router.post('/pay', auth, [
           id: txId,
           reference: reference,
           amount,
-          token
+          token,
+          paymentMethod: debit.paymentMethod,
+          cryptoCoin: debit.cryptoCoin,
+          cryptoQty: debit.cryptoQty
         }
       });
     } catch (reloadlyError) {
-      logger.error('Reloadly payment error:', reloadlyError.message);
+      logger.error('Bill payment error:', reloadlyError.message);
 
       if (isDeterministicProviderRejection(reloadlyError)) {
-        const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
-          p_tx_id: txId,
-          p_user_id: req.user.id,
-          p_amount: amount,
-          p_reason: reloadlyError.message || 'Payment gateway rejected request'
+        const refund = await refundUtilityWallet({
+          txId,
+          userId: req.user.id,
+          amount,
+          paymentMethod: debit.paymentMethod,
+          cryptoCoin: debit.cryptoCoin,
+          cryptoQty: debit.cryptoQty,
+          reason: reloadlyError.message || 'Payment gateway rejected request'
         });
-        if (refundErr || !refundRes?.success) {
-          logger.error(`Failed to refund utility debit ${txId}:`, refundErr);
+        if (!refund.ok) {
+          logger.error(`Failed to refund utility debit ${txId}:`, refund.error);
           return res.status(503).json({ success: false, message: 'Payment rejected; refund is being reconciled. Contact support with the reference.', reference });
         }
         return res.status(400).json({
           success: false,
-          message: 'Payment rejected by provider. Wallet refunded.'
+          message: debit.paymentMethod === 'crypto'
+            ? `Payment rejected by provider. ${debit.cryptoQty} ${debit.cryptoCoin.toUpperCase()} refunded to your crypto wallet.`
+            : 'Payment rejected by provider. Wallet refunded.'
         });
       }
 
@@ -514,7 +629,7 @@ router.post('/airtime', auth, [
       });
     }
 
-    const { network, phoneNumber, amount, transactionPin } = req.body;
+    const { network, phoneNumber, amount, transactionPin, paymentMethod = 'wallet', cryptoCoin = 'usdt' } = req.body;
     const networkStr = String(network || '').trim();
     const isFlwAirtime = Boolean(flutterwaveBills.parseFlwProviderId(networkStr));
     if (!isFlwAirtime && !/^\d+$/.test(networkStr)) {
@@ -530,31 +645,31 @@ router.post('/airtime', auth, [
     }
     const reference = `AIR-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-    // Execute atomic DB wallet debit and transaction insertion
-    const { data: txResult, error: dbErr } = await supabase.rpc('execute_wallet_debit', {
-      p_user_id: req.user.id,
-      p_amount: amount,
-      p_ref: reference,
-      p_type: 'airtime',
-      p_category: 'utility',
-      p_description: `Airtime purchase for ${phoneNumber}`,
-      p_metadata: {},
-      p_details: {
+    // Execute atomic DB wallet debit (Naira or Crypto) and transaction insertion
+    const debit = await debitUtilityWallet({
+      userId: req.user.id,
+      amount,
+      paymentMethod,
+      cryptoCoin,
+      reference,
+      type: 'airtime',
+      description: `Airtime purchase for ${phoneNumber}`,
+      metadata: {},
+      details: {
         operatorId: networkStr,
         phoneNumber,
         provider: isFlwAirtime ? 'flutterwave' : 'reloadly'
       }
     });
 
-    if (dbErr || !txResult?.success) {
-      logger.error('Wallet debit execution error:', dbErr);
-      return res.status(400).json({
+    if (!debit.ok) {
+      return res.status(debit.status || 400).json({
         success: false,
-        message: dbErr ? dbErr.message : 'Debit failed'
+        message: debit.message || 'Debit failed'
       });
     }
 
-    const txId = txResult.tx_id;
+    const txId = debit.txId;
 
     try {
       if (isFlwAirtime) {
@@ -588,11 +703,14 @@ router.post('/airtime', auth, [
       }
 
       // Create notification
+      const paidSummary = debit.paymentMethod === 'crypto'
+        ? `${debit.cryptoQty} ${debit.cryptoCoin.toUpperCase()} (₦${Number(amount).toLocaleString()})`
+        : `₦${Number(amount).toLocaleString()}`;
       await createNotification({
         user_id: req.user.id,
         type: 'transaction',
         title: 'Airtime Purchased',
-        message: `Your ₦${amount.toLocaleString()} airtime purchase for ${phoneNumber} was successful`,
+        message: `Your ${paidSummary} airtime purchase for ${phoneNumber} was successful`,
         related_to: { table: 'transactions', id: txId }
       }).catch(err => logger.error('Failed to create notification:', err));
 
@@ -602,26 +720,34 @@ router.post('/airtime', auth, [
         transaction: {
           id: txId,
           reference: reference,
-          amount
+          amount,
+          paymentMethod: debit.paymentMethod,
+          cryptoCoin: debit.cryptoCoin,
+          cryptoQty: debit.cryptoQty
         }
       });
     } catch (reloadlyError) {
-      logger.error('Reloadly airtime error:', reloadlyError.message);
+      logger.error('Airtime provider error:', reloadlyError.message);
 
       if (isDeterministicProviderRejection(reloadlyError)) {
-        const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
-          p_tx_id: txId,
-          p_user_id: req.user.id,
-          p_amount: amount,
-          p_reason: reloadlyError.message || 'Payment gateway rejected request'
+        const refund = await refundUtilityWallet({
+          txId,
+          userId: req.user.id,
+          amount,
+          paymentMethod: debit.paymentMethod,
+          cryptoCoin: debit.cryptoCoin,
+          cryptoQty: debit.cryptoQty,
+          reason: reloadlyError.message || 'Payment gateway rejected request'
         });
-        if (refundErr || !refundRes?.success) {
-          logger.error(`Failed to refund airtime debit ${txId}:`, refundErr);
+        if (!refund.ok) {
+          logger.error(`Failed to refund airtime debit ${txId}:`, refund.error);
           return res.status(503).json({ success: false, message: 'Airtime rejected; refund is being reconciled. Contact support with the reference.', reference });
         }
         return res.status(400).json({
           success: false,
-          message: 'Airtime purchase rejected by provider. Wallet refunded.'
+          message: debit.paymentMethod === 'crypto'
+            ? `Airtime purchase rejected by provider. ${debit.cryptoQty} ${debit.cryptoCoin.toUpperCase()} refunded to your crypto wallet.`
+            : 'Airtime purchase rejected by provider. Wallet refunded.'
         });
       }
 
@@ -703,7 +829,7 @@ router.post('/data', auth, [
       });
     }
 
-    const { network, phoneNumber, planCode, transactionPin } = req.body;
+    const { network, phoneNumber, planCode, transactionPin, paymentMethod = 'wallet', cryptoCoin = 'usdt' } = req.body;
     const networkStr = String(network || '').trim();
     const planKey = String(planCode || '').trim();
     const isFlwData = networkStr.startsWith('flw-data:') || Boolean(flutterwaveBills.parseFlwProviderId(planKey));
@@ -747,16 +873,17 @@ router.post('/data', auth, [
     }
     const reference = `DAT-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-    // Execute atomic DB wallet debit and transaction insertion
-    const { data: txResult, error: dbErr } = await supabase.rpc('execute_wallet_debit', {
-      p_user_id: req.user.id,
-      p_amount: amount,
-      p_ref: reference,
-      p_type: 'data',
-      p_category: 'utility',
-      p_description: `Data purchase for ${phoneNumber} (${planName})`,
-      p_metadata: {},
-      p_details: {
+    // Execute atomic DB wallet debit (Naira or Crypto) and transaction insertion
+    const debit = await debitUtilityWallet({
+      userId: req.user.id,
+      amount,
+      paymentMethod,
+      cryptoCoin,
+      reference,
+      type: 'data',
+      description: `Data purchase for ${phoneNumber} (${planName})`,
+      metadata: {},
+      details: {
         operatorId: networkStr,
         phoneNumber,
         planCode: planKey,
@@ -765,15 +892,14 @@ router.post('/data', auth, [
       }
     });
 
-    if (dbErr || !txResult?.success) {
-      logger.error('Wallet debit execution error:', dbErr);
-      return res.status(400).json({
+    if (!debit.ok) {
+      return res.status(debit.status || 400).json({
         success: false,
-        message: dbErr ? dbErr.message : 'Debit failed'
+        message: debit.message || 'Debit failed'
       });
     }
 
-    const txId = txResult.tx_id;
+    const txId = debit.txId;
 
     try {
       if (isFlwData) {
@@ -823,26 +949,34 @@ router.post('/data', auth, [
           id: txId,
           reference: reference,
           amount,
-          plan: planName
+          plan: planName,
+          paymentMethod: debit.paymentMethod,
+          cryptoCoin: debit.cryptoCoin,
+          cryptoQty: debit.cryptoQty
         }
       });
     } catch (reloadlyError) {
-      logger.error('Reloadly data error:', reloadlyError.message);
+      logger.error('Data provider error:', reloadlyError.message);
 
       if (isDeterministicProviderRejection(reloadlyError)) {
-        const { data: refundRes, error: refundErr } = await supabase.rpc('refund_wallet_debit', {
-          p_tx_id: txId,
-          p_user_id: req.user.id,
-          p_amount: amount,
-          p_reason: reloadlyError.message || 'Payment gateway rejected request'
+        const refund = await refundUtilityWallet({
+          txId,
+          userId: req.user.id,
+          amount,
+          paymentMethod: debit.paymentMethod,
+          cryptoCoin: debit.cryptoCoin,
+          cryptoQty: debit.cryptoQty,
+          reason: reloadlyError.message || 'Payment gateway rejected request'
         });
-        if (refundErr || !refundRes?.success) {
-          logger.error(`Failed to refund data debit ${txId}:`, refundErr);
+        if (!refund.ok) {
+          logger.error(`Failed to refund data debit ${txId}:`, refund.error);
           return res.status(503).json({ success: false, message: 'Data purchase rejected; refund is being reconciled. Contact support with the reference.', reference });
         }
         return res.status(400).json({
           success: false,
-          message: 'Data purchase rejected by provider. Wallet refunded.'
+          message: debit.paymentMethod === 'crypto'
+            ? `Data purchase rejected by provider. ${debit.cryptoQty} ${debit.cryptoCoin.toUpperCase()} refunded to your crypto wallet.`
+            : 'Data purchase rejected by provider. Wallet refunded.'
         });
       }
 

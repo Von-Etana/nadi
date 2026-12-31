@@ -14,11 +14,13 @@ import {
   Copy,
   RefreshCw,
   ShieldCheck,
-  Search
+  Search,
+  Wallet,
+  Coins
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { utilitiesApi } from '@/services/api';
+import { utilitiesApi, cryptoApi } from '@/services/api';
 import { TransactionPinModal } from '@/components/TransactionPinModal';
 import { usePinConfirmation } from '@/hooks/usePinConfirmation';
 import { toast } from 'sonner';
@@ -205,6 +207,17 @@ export const UtilitiesTab = () => {
   const [validationError, setValidationError] = useState<string | null>(null);
 
   // Payment states
+  const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'crypto'>('wallet');
+  const [cryptoCoin, setCryptoCoin] = useState<string>('usdt');
+  const [cryptoAssets, setCryptoAssets] = useState<Array<{ symbol: string; name: string; balance: number }>>([
+    { symbol: 'usdt', name: 'Tether', balance: 0 },
+    { symbol: 'usdc', name: 'USD Coin', balance: 0 },
+    { symbol: 'btc', name: 'Bitcoin', balance: 0 },
+    { symbol: 'eth', name: 'Ethereum', balance: 0 },
+    { symbol: 'sol', name: 'Solana', balance: 0 },
+    { symbol: 'bnb', name: 'BNB', balance: 0 }
+  ]);
+  const [cryptoRates, setCryptoRates] = useState<Record<string, number>>({});
   const [isPaying, setIsPaying] = useState(false);
   const [paySuccess, setPaySuccess] = useState<string | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
@@ -212,7 +225,37 @@ export const UtilitiesTab = () => {
 
   const activeConfig = CATEGORY_CONFIG[selectedCategory];
 
-  // Load categories
+  const loadCryptoFundingData = async () => {
+    try {
+      const [assetsRes, pricesRes] = await Promise.all([
+        cryptoApi.getAssets(),
+        cryptoApi.getPrices()
+      ]);
+      if (assetsRes.data?.assets && Array.isArray(assetsRes.data.assets)) {
+        setCryptoAssets(
+          assetsRes.data.assets.map((a: any) => ({
+            symbol: String(a.symbol || '').toLowerCase(),
+            name: String(a.name || a.symbol || '').trim(),
+            balance: Number(a.balance || 0)
+          }))
+        );
+      }
+      if (pricesRes.data?.prices && typeof pricesRes.data.prices === 'object') {
+        const mapped: Record<string, number> = {};
+        for (const [sym, info] of Object.entries(pricesRes.data.prices as Record<string, any>)) {
+          const ngn = Number(info?.ngn || 0);
+          if (Number.isFinite(ngn) && ngn > 0) {
+            mapped[sym.toLowerCase()] = ngn;
+          }
+        }
+        setCryptoRates(mapped);
+      }
+    } catch {
+      // Non-blocking: user can still pay with Naira wallet
+    }
+  };
+
+  // Load categories & crypto balances/rates
   useEffect(() => {
     const fetchCategories = async () => {
       try {
@@ -234,6 +277,7 @@ export const UtilitiesTab = () => {
       }
     };
     void fetchCategories();
+    void loadCryptoFundingData();
   }, []);
 
   const loadProviders = async (category: CategoryId) => {
@@ -376,23 +420,32 @@ export const UtilitiesTab = () => {
 
     try {
       setIsPaying(true);
+      const paymentPayload = paymentMethod === 'crypto'
+        ? { paymentMethod: 'crypto' as const, cryptoCoin }
+        : { paymentMethod: 'wallet' as const };
 
       if (selectedCategory === 'airtime') {
         const res = await utilitiesApi.buyAirtime({
           network: selectedProvider,
           phoneNumber,
           amount: parseFloat(amount),
-          transactionPin
+          transactionPin,
+          ...paymentPayload
         });
 
         if (res.data && res.data.success) {
+          const tx = res.data.transaction;
+          const paidText = tx?.paymentMethod === 'crypto' && tx?.cryptoQty
+            ? `${tx.cryptoQty} ${String(tx.cryptoCoin || cryptoCoin).toUpperCase()} (₦${parseFloat(amount).toLocaleString()})`
+            : `₦${parseFloat(amount).toLocaleString()}`;
           setPaySuccess(
-            res.data.transaction?.status === 'pending'
+            tx?.status === 'pending'
               ? res.data.message || 'Airtime purchase is processing.'
-              : `Airtime purchase of ₦${parseFloat(amount).toLocaleString()} for ${phoneNumber} was successful.`
+              : `Airtime purchase of ${paidText} for ${phoneNumber} was successful.`
           );
           setPhoneNumber('');
           setAmount('');
+          if (paymentMethod === 'crypto') void loadCryptoFundingData();
         } else {
           setPayError(res.error || 'Airtime purchase failed');
         }
@@ -401,17 +454,23 @@ export const UtilitiesTab = () => {
           network: selectedProvider,
           phoneNumber,
           planCode: selectedPlan,
-          transactionPin
+          transactionPin,
+          ...paymentPayload
         });
 
         if (res.data && res.data.success) {
+          const tx = res.data.transaction;
+          const paidText = tx?.paymentMethod === 'crypto' && tx?.cryptoQty
+            ? ` (${tx.cryptoQty} ${String(tx.cryptoCoin || cryptoCoin).toUpperCase()})`
+            : '';
           setPaySuccess(
-            res.data.transaction?.status === 'pending'
+            tx?.status === 'pending'
               ? res.data.message || 'Data purchase is processing.'
-              : `Data bundle purchase for ${phoneNumber} was successful.`
+              : `Data bundle purchase${paidText} for ${phoneNumber} was successful.`
           );
           setPhoneNumber('');
           setSelectedPlan('');
+          if (paymentMethod === 'crypto') void loadCryptoFundingData();
         } else {
           setPayError(res.error || 'Data bundle purchase failed');
         }
@@ -421,21 +480,27 @@ export const UtilitiesTab = () => {
           provider: selectedProvider,
           customerReference: referenceNumber.trim(),
           amount: parseFloat(amount),
-          transactionPin
+          transactionPin,
+          ...paymentPayload
         });
 
         if (res.data && res.data.success) {
+          const tx = res.data.transaction;
+          const paidText = tx?.paymentMethod === 'crypto' && tx?.cryptoQty
+            ? `${tx.cryptoQty} ${String(tx.cryptoCoin || cryptoCoin).toUpperCase()} (₦${parseFloat(amount).toLocaleString()})`
+            : `₦${parseFloat(amount).toLocaleString()}`;
           setPaySuccess(
-            res.data.transaction?.status === 'pending'
+            tx?.status === 'pending'
               ? res.data.message || 'Utility payment is processing.'
-              : `${activeConfig.title} of ₦${parseFloat(amount).toLocaleString()} was successful.`
+              : `${activeConfig.title} of ${paidText} was successful.`
           );
-          if (res.data.transaction?.token) {
-            setTokenGenerated(res.data.transaction.token);
+          if (tx?.token) {
+            setTokenGenerated(tx.token);
           }
           setReferenceNumber('');
           setAmount('');
           setValidatedCustomer(null);
+          if (paymentMethod === 'crypto') void loadCryptoFundingData();
         } else {
           setPayError(res.error || 'Utility payment failed');
         }
@@ -447,6 +512,21 @@ export const UtilitiesTab = () => {
       setIsPaying(false);
     }
   };
+
+  const summaryNgnAmount =
+    selectedCategory === 'data'
+      ? Number(selectedPlanObj?.price || 0)
+      : Number(amount || 0);
+  const selectedCryptoAsset = cryptoAssets.find((a) => a.symbol === cryptoCoin);
+  const selectedCryptoRate = cryptoRates[cryptoCoin] || 0;
+  const estimatedCryptoQty =
+    selectedCryptoRate > 0 && summaryNgnAmount > 0
+      ? Number((summaryNgnAmount / selectedCryptoRate).toFixed(8))
+      : 0;
+  const hasInsufficientCrypto =
+    paymentMethod === 'crypto' &&
+    estimatedCryptoQty > 0 &&
+    (selectedCryptoAsset?.balance ?? 0) < estimatedCryptoQty;
 
   const handlePayBill = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,14 +551,21 @@ export const UtilitiesTab = () => {
       return;
     }
 
-    const summaryAmount =
-      selectedCategory === 'data'
-        ? Number(selectedPlanObj?.price || 0)
-        : Number(amount || 0);
+    if (hasInsufficientCrypto) {
+      setPayError(
+        `Insufficient ${cryptoCoin.toUpperCase()} balance. Available: ${(selectedCryptoAsset?.balance ?? 0).toFixed(6)} ${cryptoCoin.toUpperCase()}, estimated cost: ${estimatedCryptoQty} ${cryptoCoin.toUpperCase()}.`
+      );
+      return;
+    }
+
+    const pinDesc =
+      paymentMethod === 'crypto' && estimatedCryptoQty > 0
+        ? `Authorize ≈ ${estimatedCryptoQty} ${cryptoCoin.toUpperCase()} (₦${summaryNgnAmount.toLocaleString()}) for ${activeProviderObj?.name || activeConfig.title}.`
+        : `Authorize ₦${summaryNgnAmount.toLocaleString()} for ${activeProviderObj?.name || activeConfig.title}.`;
 
     await requestPin(executePayBill, {
       title: activeConfig.ctaLabel,
-      description: `Authorize ₦${summaryAmount.toLocaleString()} for ${activeProviderObj?.name || activeConfig.title}.`
+      description: pinDesc
     });
   };
 
@@ -928,6 +1015,71 @@ export const UtilitiesTab = () => {
                 </div>
               )}
 
+              {/* Payment Source Selector (Naira Wallet or Crypto Wallet) */}
+              <div className="space-y-2.5 max-w-md">
+                <label className="text-xs font-semibold text-[#1a1a1a] block">Pay From</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('wallet')}
+                    className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                      paymentMethod === 'wallet'
+                        ? 'border-[#ea580c] bg-orange-50 text-[#ea580c] ring-1 ring-[#ea580c]'
+                        : 'border-[#e2e2e2] bg-white text-[#555] hover:border-[#ea580c]/50'
+                    }`}
+                  >
+                    <Wallet className="w-4 h-4 shrink-0" />
+                    <span>Naira Wallet (₦)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('crypto')}
+                    className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                      paymentMethod === 'crypto'
+                        ? 'border-[#ea580c] bg-orange-50 text-[#ea580c] ring-1 ring-[#ea580c]'
+                        : 'border-[#e2e2e2] bg-white text-[#555] hover:border-[#ea580c]/50'
+                    }`}
+                  >
+                    <Coins className="w-4 h-4 shrink-0" />
+                    <span>Crypto Wallet</span>
+                  </button>
+                </div>
+
+                {paymentMethod === 'crypto' && (
+                  <div className="p-3.5 rounded-xl border border-orange-200 bg-orange-50/50 space-y-2.5">
+                    <div>
+                      <label className="text-[11px] font-semibold text-[#555] block mb-1">
+                        Select Cryptocurrency
+                      </label>
+                      <select
+                        value={cryptoCoin}
+                        onChange={(e) => setCryptoCoin(e.target.value)}
+                        className="w-full h-10 rounded-lg border border-[#e2e2e2] bg-white px-3 text-xs font-semibold text-[#1a1a1a]"
+                      >
+                        {cryptoAssets.map((asset) => (
+                          <option key={asset.symbol} value={asset.symbol}>
+                            {asset.symbol.toUpperCase()} — {asset.name} (Bal: {asset.balance.toFixed(6)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {summaryNgnAmount > 0 && estimatedCryptoQty > 0 && (
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-orange-200/70">
+                        <span className="text-[#666]">Estimated Crypto Debit</span>
+                        <span className="font-extrabold text-[#1a1a1a]">
+                          ≈ {estimatedCryptoQty} {cryptoCoin.toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                    {hasInsufficientCrypto && (
+                      <p className="text-[11px] font-medium text-red-600">
+                        Insufficient {cryptoCoin.toUpperCase()} balance for this payment.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Helpful Category Tip */}
               <div className="bg-[#f9f9f9] border border-[#eee] rounded-xl px-3.5 py-2.5 text-[11px] text-[#666] flex items-center gap-2">
                 <User className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
@@ -938,6 +1090,7 @@ export const UtilitiesTab = () => {
                 type="submit"
                 disabled={
                   isPaying ||
+                  hasInsufficientCrypto ||
                   (!isTelecom && !validatedCustomer) ||
                   (selectedCategory === 'data' && !selectedPlan)
                 }
@@ -945,11 +1098,13 @@ export const UtilitiesTab = () => {
               >
                 {isPaying
                   ? 'Processing payment...'
-                  : selectedCategory === 'data' && selectedPlanObj
-                    ? `${activeConfig.ctaLabel} — ₦${parseFloat(selectedPlanObj.price).toLocaleString()}`
-                    : amount && Number(amount) > 0
-                      ? `${activeConfig.ctaLabel} — ₦${Number(amount).toLocaleString()}`
-                      : activeConfig.ctaLabel}
+                  : paymentMethod === 'crypto' && estimatedCryptoQty > 0
+                    ? `${activeConfig.ctaLabel} — ≈ ${estimatedCryptoQty} ${cryptoCoin.toUpperCase()}`
+                    : selectedCategory === 'data' && selectedPlanObj
+                      ? `${activeConfig.ctaLabel} — ₦${parseFloat(selectedPlanObj.price).toLocaleString()}`
+                      : amount && Number(amount) > 0
+                        ? `${activeConfig.ctaLabel} — ₦${Number(amount).toLocaleString()}`
+                        : activeConfig.ctaLabel}
               </Button>
             </form>
           )}

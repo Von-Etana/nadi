@@ -335,6 +335,8 @@ export const utilitiesApi = {
     amount: number;
     metadata?: any;
     transactionPin?: string;
+    paymentMethod?: 'wallet' | 'crypto';
+    cryptoCoin?: string;
   }) {
     return httpClient.post('/utilities/pay', data);
   },
@@ -344,6 +346,8 @@ export const utilitiesApi = {
     phoneNumber: string;
     amount: number;
     transactionPin?: string;
+    paymentMethod?: 'wallet' | 'crypto';
+    cryptoCoin?: string;
   }) {
     return httpClient.post('/utilities/airtime', data);
   },
@@ -353,6 +357,8 @@ export const utilitiesApi = {
     phoneNumber: string;
     planCode: string;
     transactionPin?: string;
+    paymentMethod?: 'wallet' | 'crypto';
+    cryptoCoin?: string;
   }) {
     return httpClient.post('/utilities/data', data);
   },

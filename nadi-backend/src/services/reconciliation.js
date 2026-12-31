@@ -6,6 +6,27 @@ const flutterwaveBills = require('./flutterwaveBills');
 const quidaxService = require('./quidax');
 const { reconcileAssistedBill } = require('./assistedCryptoBills');
 
+async function refundUtilityDebit(tx, reason) {
+  const symbol = String(tx.crypto_details?.symbol || '').toLowerCase();
+  const cryptoQty = Number(tx.crypto_details?.quantity || 0);
+  if (symbol && Number.isFinite(cryptoQty) && cryptoQty > 0) {
+    await supabase.rpc('refund_crypto_debit', {
+      p_tx_id: tx.id,
+      p_user_id: tx.user_id,
+      p_symbol: symbol,
+      p_amount_crypto: cryptoQty,
+      p_reason: reason
+    });
+    return;
+  }
+  await supabase.rpc('refund_wallet_debit', {
+    p_tx_id: tx.id,
+    p_user_id: tx.user_id,
+    p_amount: Number(tx.amount),
+    p_reason: reason
+  });
+}
+
 /**
  * Reconciles stale pending/processing transactions older than `minAgeMinutes`.
  * Covers gift card purchases, Reloadly topups/utility bills, and Quidax crypto withdrawals.
@@ -60,12 +81,7 @@ async function reconcilePendingTransactions({ minAgeMinutes = 5, limit = 50 } = 
             continue;
           }
           if (['FAILED', 'REFUNDED'].includes(status)) {
-            await supabase.rpc('refund_wallet_debit', {
-              p_tx_id: tx.id,
-              p_user_id: tx.user_id,
-              p_amount: Number(tx.amount),
-              p_reason: 'Topup rejected on reconciliation'
-            });
+            await refundUtilityDebit(tx, 'Topup rejected on reconciliation');
             summary.utilitiesReconciled += 1;
             continue;
           }
@@ -85,12 +101,7 @@ async function reconcilePendingTransactions({ minAgeMinutes = 5, limit = 50 } = 
               continue;
             }
             if (['FAILED', 'REFUNDED', 'ERROR'].includes(status)) {
-              await supabase.rpc('refund_wallet_debit', {
-                p_tx_id: tx.id,
-                p_user_id: tx.user_id,
-                p_amount: Number(tx.amount),
-                p_reason: 'Bill payment rejected on reconciliation'
-              });
+              await refundUtilityDebit(tx, 'Bill payment rejected on reconciliation');
               summary.utilitiesReconciled += 1;
               continue;
             }
@@ -103,12 +114,7 @@ async function reconcilePendingTransactions({ minAgeMinutes = 5, limit = 50 } = 
               continue;
             }
             if (['FAILED', 'REFUNDED'].includes(status)) {
-              await supabase.rpc('refund_wallet_debit', {
-                p_tx_id: tx.id,
-                p_user_id: tx.user_id,
-                p_amount: Number(tx.amount),
-                p_reason: 'Bill payment rejected on reconciliation'
-              });
+              await refundUtilityDebit(tx, 'Bill payment rejected on reconciliation');
               summary.utilitiesReconciled += 1;
               continue;
             }
