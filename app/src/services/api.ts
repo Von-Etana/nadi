@@ -522,7 +522,7 @@ export const logisticsApi = {
     weight: number;
     serviceType?: 'standard' | 'express' | 'sameDay';
     paymentMethod?: 'wallet' | 'crypto';
-    cryptoCoin?: 'btc' | 'eth' | 'usdt';
+    cryptoCoin?: 'btc' | 'eth' | 'usdt' | 'usdc' | 'sol' | 'bnb';
     deliveryCategory?: 'parcel' | 'document' | 'business';
     deliveryMode?: 'door_to_door' | 'interstate';
     scheduledDate?: string | null;

@@ -145,7 +145,7 @@ router.post('/shipments', auth, [
   body('weight').isFloat({ min: 0.1 }).withMessage('Weight must be at least 0.1kg'),
   body('serviceType').optional().isIn(['standard', 'express', 'sameDay']).withMessage('Invalid service type'),
   body('paymentMethod').optional().isIn(['wallet', 'crypto']).withMessage('Invalid payment method'),
-  body('cryptoCoin').optional().isIn(['btc', 'eth', 'usdt', 'BTC', 'ETH', 'USDT']).withMessage('Unsupported cryptocurrency')
+  body('cryptoCoin').optional().isIn(['btc', 'eth', 'usdt', 'usdc', 'sol', 'bnb', 'BTC', 'ETH', 'USDT', 'USDC', 'SOL', 'BNB']).withMessage('Unsupported cryptocurrency')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -241,7 +241,7 @@ router.post('/shipments', auth, [
         return res.status(400).json({ success: false, message: 'Failed to retrieve market conversion price' });
       }
 
-      cryptoQty = amount / price;
+      cryptoQty = Number((amount / price).toFixed(8));
 
       // Atomic debit from crypto wallet
       const dbRes = await supabase.rpc('execute_crypto_debit', {

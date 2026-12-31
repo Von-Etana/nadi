@@ -58,8 +58,23 @@ export const DeliveryTab = () => {
   const [isScheduled, setIsScheduled] = useState(false);
   const [scheduledDate, setScheduledDate] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'crypto'>('wallet');
-  const [cryptoCoin, setCryptoCoin] = useState<'btc' | 'eth' | 'usdt'>('usdt');
-  const [cryptoPrices, setCryptoPrices] = useState<Record<string, number>>({ btc: 98500000, eth: 5200000, usdt: 1550 });
+  const [cryptoCoin, setCryptoCoin] = useState<'btc' | 'eth' | 'usdt' | 'usdc' | 'sol' | 'bnb'>('usdt');
+  const [cryptoAssets, setCryptoAssets] = useState<Array<{ symbol: 'btc' | 'eth' | 'usdt' | 'usdc' | 'sol' | 'bnb'; name: string; balance: number }>>([
+    { symbol: 'usdt', name: 'Tether', balance: 0 },
+    { symbol: 'usdc', name: 'USD Coin', balance: 0 },
+    { symbol: 'btc', name: 'Bitcoin', balance: 0 },
+    { symbol: 'eth', name: 'Ethereum', balance: 0 },
+    { symbol: 'sol', name: 'Solana', balance: 0 },
+    { symbol: 'bnb', name: 'BNB', balance: 0 },
+  ]);
+  const [cryptoPrices, setCryptoPrices] = useState<Record<string, number>>({
+    btc: 98500000,
+    eth: 5200000,
+    usdt: 1550,
+    usdc: 1550,
+    sol: 250000,
+    bnb: 950000,
+  });
 
   // User Shipments History
   const [shipments, setShipments] = useState<any[]>([]);
@@ -111,11 +126,14 @@ export const DeliveryTab = () => {
     }
   };
 
-  // Fetch crypto rates on mount for display
+  // Fetch crypto balances & live rates on mount for display
   useEffect(() => {
     const fetchCryptoPrices = async () => {
       try {
-        const priceRes = await cryptoApi.getPrices();
+        const [priceRes, assetsRes] = await Promise.all([
+          cryptoApi.getPrices(),
+          cryptoApi.getAssets()
+        ]);
         if (priceRes.data && priceRes.data.success) {
           const p = priceRes.data.prices;
           if (p) {
@@ -123,8 +141,20 @@ export const DeliveryTab = () => {
               btc: p.BTC?.ngn || p.btc?.ngn || p.btc || 98500000,
               eth: p.ETH?.ngn || p.eth?.ngn || p.eth || 5200000,
               usdt: p.USDT?.ngn || p.usdt?.ngn || p.usdt || 1550,
+              usdc: p.USDC?.ngn || p.usdc?.ngn || p.usdc || 1550,
+              sol: p.SOL?.ngn || p.sol?.ngn || p.sol || 250000,
+              bnb: p.BNB?.ngn || p.bnb?.ngn || p.bnb || 950000,
             });
           }
+        }
+        if (assetsRes.data?.assets && Array.isArray(assetsRes.data.assets)) {
+          setCryptoAssets(
+            assetsRes.data.assets.map((a: any) => ({
+              symbol: String(a.symbol || '').toLowerCase() as 'btc' | 'eth' | 'usdt' | 'usdc' | 'sol' | 'bnb',
+              name: String(a.name || a.symbol || '').trim(),
+              balance: Number(a.balance || 0),
+            }))
+          );
         }
       } catch (err) {
         console.error('Failed to load crypto rates for logistics payment:', err);
@@ -701,23 +731,18 @@ export const DeliveryTab = () => {
 
               {paymentMethod === 'crypto' && (
                 <div className="space-y-2 p-3.5 bg-[#f5f5f5] rounded-xl border border-[#e2e2e2]/60 animate-in slide-in-from-top-2 duration-200">
-                  <label className="text-[10px] font-semibold text-[#666]">Choose Cryptocurrency</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {['usdt', 'btc', 'eth'].map((coin) => (
-                      <button
-                        key={coin}
-                        type="button"
-                        onClick={() => setCryptoCoin(coin as any)}
-                        className={`py-2 border rounded-lg text-center transition-all text-xs font-extrabold uppercase ${
-                          cryptoCoin === coin
-                            ? 'border-[#ea580c] bg-white text-[#ea580c] shadow-sm'
-                            : 'border-[#e2e2e2] bg-[#fcfcfc] text-[#666] hover:bg-white'
-                        }`}
-                      >
-                        {coin}
-                      </button>
+                  <label className="text-[11px] font-semibold text-[#555] block">Choose Cryptocurrency</label>
+                  <select
+                    value={cryptoCoin}
+                    onChange={(e) => setCryptoCoin(e.target.value as 'btc' | 'eth' | 'usdt' | 'usdc' | 'sol' | 'bnb')}
+                    className="w-full h-10 rounded-lg border border-[#e2e2e2] bg-white px-3 text-xs font-semibold text-[#1a1a1a]"
+                  >
+                    {cryptoAssets.map((asset) => (
+                      <option key={asset.symbol} value={asset.symbol}>
+                        {asset.symbol.toUpperCase()} — {asset.name} (Bal: {asset.balance.toFixed(6)})
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 </div>
               )}
             </div>
