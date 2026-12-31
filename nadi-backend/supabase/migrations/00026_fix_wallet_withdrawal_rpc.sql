@@ -1,6 +1,8 @@
 -- Ensure atomic wallet withdrawal & refund RPCs exist and are exposed to service_role
 -- Also clears any stuck failed webhook idempotency key and reloads PostgREST schema cache.
 
+BEGIN;
+
 CREATE OR REPLACE FUNCTION public.execute_wallet_withdrawal(
     p_user_id UUID,
     p_amount NUMERIC,
@@ -69,7 +71,9 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.refund_wallet_withdrawal(
+-- 00012 installed a void-returning function; PostgreSQL cannot replace its return type in place.
+DROP FUNCTION IF EXISTS public.refund_wallet_withdrawal(uuid, uuid, numeric, text);
+CREATE FUNCTION public.refund_wallet_withdrawal(
     p_tx_id UUID,
     p_user_id UUID,
     p_amount NUMERIC,
@@ -126,3 +130,4 @@ DELETE FROM public.idempotency_keys WHERE event_id = '2136543865';
 
 -- Reload PostgREST schema cache immediately
 NOTIFY pgrst, 'reload schema';
+COMMIT;

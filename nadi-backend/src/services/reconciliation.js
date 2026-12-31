@@ -4,6 +4,7 @@ const { reconcileGiftCard } = require('./giftcardPurchases');
 const reloadly = require('./reloadly');
 const flutterwaveBills = require('./flutterwaveBills');
 const quidaxService = require('./quidax');
+const { reconcileAssistedBill } = require('./assistedCryptoBills');
 
 /**
  * Reconciles stale pending/processing transactions older than `minAgeMinutes`.
@@ -65,6 +66,11 @@ async function reconcilePendingTransactions({ minAgeMinutes = 5, limit = 50 } = 
               p_amount: Number(tx.amount),
               p_reason: 'Topup rejected on reconciliation'
             });
+            summary.utilitiesReconciled += 1;
+            continue;
+          }
+        } else if (tx.type === 'utility_payment' && tx.reference.startsWith('ACO-')) {
+          if (await reconcileAssistedBill(tx)) {
             summary.utilitiesReconciled += 1;
             continue;
           }

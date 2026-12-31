@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AdminAssistedCryptoOrder } from '@/components/dashboard/AssistedCryptoOrders';
 import {
   BarChart3,
   CheckCircle,
@@ -1214,7 +1215,12 @@ const AdminDashboard = () => {
                 </div>
               )}
 
-              {activeTab === 'operations' && queuePanel}
+              {activeTab === 'operations' && (
+                <div className="space-y-6">
+                  <AdminAssistedCryptoOrder customers={users} />
+                  {queuePanel}
+                </div>
+              )}
 
               {activeTab === 'support' && selectedTicket && (
                 <AdminSupportDetailView

@@ -177,6 +177,8 @@ router.use((req, res, next) => {
   next();
 });
 
+router.use('/assisted-crypto-orders', require('./assistedCrypto').adminRouter);
+
 function sanitizePostgrestSearch(value) {
   return String(value || '').replace(/[,().*%\\]/g, ' ').trim().slice(0, 100);
 }

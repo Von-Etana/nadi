@@ -367,7 +367,7 @@ async function payBill({ providerId, category, customer, amount, reference }) {
   }
 }
 
-async function getBillStatus(reference) {
+async function getBillStatus(reference, { requireTransactionData = false } = {}) {
   const secret = getSecretKey();
   if (!secret) throw new Error('Bill payment provider is not configured');
   const response = await axios.get(
@@ -380,7 +380,7 @@ async function getBillStatus(reference) {
       timeout: 15000
     }
   );
-  return response.data?.data || response.data || null;
+  return response.data?.data || (requireTransactionData ? null : response.data) || null;
 }
 
 module.exports = {

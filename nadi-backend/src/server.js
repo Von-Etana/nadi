@@ -18,6 +18,7 @@ const jwt = require('jsonwebtoken');
 const logger = require('./utils/logger');
 const validateEnv = require('./utils/validateEnv');
 const errorHandler = require('./middleware/errorHandler');
+const idempotencyGuard = require('./middleware/idempotency');
 const supabase = require('./utils/supabase');
 
 // Import routes
@@ -83,8 +84,7 @@ const parseOrigins = (...values) => values
   .map(origin => origin.replace(/\/$/, ''));
 
 const allowedOrigins = Array.from(new Set(parseOrigins(
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
+  ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173']),
   'https://nadi-digital.vercel.app',
   'https://nadidigital.com',
   'https://www.nadidigital.com',
@@ -107,7 +107,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID', 'Idempotency-Key'],
 }));
 
 // Compression
@@ -163,8 +163,11 @@ app.use('/api/v1/auth/forgot-password', authLimiter);
 app.use('/api/v1/auth/reset-password', authLimiter);
 app.use('/api/v1/auth/transaction-pin', authLimiter);
 app.use('/api/v1/auth/transaction-pin/verify', authLimiter);
+app.use('/api/v1/auth/transaction-pin/reset-request', authLimiter);
+app.use('/api/v1/auth/transaction-pin/reset-confirm', authLimiter);
 app.use('/api/v1/auth/2fa/verify', authLimiter);
 app.use('/api/v1/auth/2fa/disable', authLimiter);
+app.use('/api/v1/giftcards/redeem', authLimiter);
 
 // Strict rate limit for financial endpoints
 const financialLimiter = rateLimit({
@@ -174,10 +177,16 @@ const financialLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
-app.use('/api/v1/wallet/transfer', financialLimiter);
-app.use('/api/v1/wallet/withdraw', financialLimiter);
-app.use('/api/v1/loans', financialLimiter);
-app.use('/api/v1/cards', financialLimiter);
+app.use('/api/v1/wallet/fund', financialLimiter);
+app.use('/api/v1/wallet/transfer', financialLimiter, idempotencyGuard);
+app.use('/api/v1/wallet/withdraw', financialLimiter, idempotencyGuard);
+app.use('/api/v1/loans', financialLimiter, idempotencyGuard);
+app.use('/api/v1/cards', financialLimiter, idempotencyGuard);
+app.use('/api/v1/crypto', financialLimiter);
+app.use('/api/v1/giftcards', financialLimiter);
+app.use('/api/v1/utilities', financialLimiter);
+app.use('/api/v1/fuel', financialLimiter);
+app.use('/api/v1/logistics', financialLimiter);
 
 // ==============================
 // Maintenance Mode Guardrail (15s cache)
@@ -223,6 +232,8 @@ app.use('/api/v1/fuel', maintenanceGuard, fuelRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/support', supportRoutes);
 app.use('/api/v1/admin', adminRoutes);
+app.post('/api/v1/assisted-crypto-orders/:id/approve', financialLimiter);
+app.use('/api/v1/assisted-crypto-orders', maintenanceGuard, require('./routes/assistedCrypto').customerRouter);
 app.use('/api/v1/webhooks', webhookRoutes);
 
 // ==============================

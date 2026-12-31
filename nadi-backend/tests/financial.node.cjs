@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 
-test('fresh migrations and privileged financial operations', async () => {
+async function testFinancialOperations({ assistedOnly = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -18,6 +18,7 @@ test('fresh migrations and privileged financial operations', async () => {
     `);
     const directory = path.join(__dirname, '../supabase/migrations');
     for (const file of fs.readdirSync(directory).filter(name => name.endsWith('.sql')).sort()) {
+      if (assistedOnly && !['00001','00003','00005','00006','00011','00012','00031'].includes(file.slice(0,5))) continue;
       // PGlite supplies gen_random_uuid; Supabase installs uuid-ossp separately.
       const sql = fs.readFileSync(path.join(directory, file), 'utf8')
         .replace('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";', '');
@@ -35,6 +36,38 @@ test('fresh migrations and privileged financial operations', async () => {
     await db.query(`SELECT process_crypto_deposit('provider-test','deposit-test','btc',0.00012345,'hash')`);
     const wallet = (await db.query(`SELECT crypto_balances FROM wallets WHERE user_id=$1`, [uid])).rows[0];
     assert.equal(Number(wallet.crypto_balances.find(coin => coin.symbol === 'btc').balance), 0.00012345);
+    const adminId = '88888888-8888-4888-8888-888888888888';
+    await db.query(`INSERT INTO auth.users VALUES ($1,'assisted-admin@example.com','{"phone":"08000000080"}')`, [adminId]);
+    await db.query("UPDATE public.users SET role='admin' WHERE id=$1", [adminId]);
+    const createQuote = async (kind, details) => (await db.query(`
+      INSERT INTO assisted_crypto_orders(user_id,created_by,kind,details,symbol,crypto_amount,naira_amount)
+      VALUES($1,$2,$3,$4,'btc',0.00001234,1500) RETURNING id, quoted_quantity`,
+      [uid,adminId,kind,JSON.stringify(details)])).rows[0];
+    const balance = async () => Number((await db.query(`
+      SELECT crypto_balances FROM wallets WHERE user_id=$1`,[uid])).rows[0].crypto_balances.find(coin => coin.symbol === 'btc').balance);
+    const approve = (id, actor, qty) => db.query('SELECT approve_assisted_crypto_order($1,$2,$3,$4) AS approval', [id,actor,'btc',qty]);
+    const bill = await createQuote('bill',{provider:'15',customerReference:'test',serviceType:'water'});
+    assert.equal(bill.quoted_quantity,'0.00001234');
+    await assert.rejects(approve(bill.id,adminId,bill.quoted_quantity), /Order not found/);
+    await assert.rejects(approve(bill.id,uid,'0.00001235'), /does not match/);
+    assert.equal(await balance(),0.00012345);
+    const billApproval = (await approve(bill.id,uid,bill.quoted_quantity)).rows[0].approval;
+    assert.equal(billApproval.status,'processing');
+    await assert.rejects(approve(bill.id,uid,bill.quoted_quantity), /already processed/);
+    assert.equal(await balance(),0.00011111);
+    for (let i=0;i<2;i++) await db.query('SELECT settle_assisted_crypto_bill($1,false)',[billApproval.transaction_id]);
+    assert.equal(await balance(),0.00012345);
+    assert.equal((await db.query('SELECT status FROM assisted_crypto_orders WHERE id=$1',[bill.id])).rows[0].status,'refunded');
+    const delivery = await createQuote('delivery',{pickup:{address:'A'},delivery:{address:'B'},items:[],package:{}});
+    const shipment = (await approve(delivery.id,uid,delivery.quoted_quantity)).rows[0].approval;
+    await db.query("SELECT cancel_fulfillment_order('logistics',$1,$2)",[shipment.shipment_id,uid]);
+    assert.equal(await balance(),0.00012345);
+    assert.equal((await db.query('SELECT status FROM assisted_crypto_orders WHERE id=$1',[delivery.id])).rows[0].status,'refunded');
+    const expired = await createQuote('bill',{provider:'15'});
+    await db.query("UPDATE assisted_crypto_orders SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.id]);
+    await assert.rejects(approve(expired.id,uid,expired.quoted_quantity), /expired/);
+    assert.equal(await balance(),0.00012345);
+    if (assistedOnly) return;
     await db.query(`INSERT INTO nadi_vouchers(code_hash,amount,recipient_id) VALUES ('test-code',250,$1)`, [uid]);
     await db.query(`SELECT redeem_nadi_voucher('test-code',$1)`, [uid]);
     await assert.rejects(db.query(`SELECT redeem_nadi_voucher('test-code',$1)`, [uid]), /already redeemed/);
@@ -97,4 +130,7 @@ test('fresh migrations and privileged financial operations', async () => {
     assert.equal(claim2.claimed, false);
     assert.equal(Number((await db.query(`SELECT naira_balance FROM wallets WHERE user_id=$1`, [uid])).rows[0].naira_balance), 1650);
   } finally { await db.close(); }
-});
+}
+
+test('fresh migrations and privileged financial operations', () => testFinancialOperations());
+test('assisted payment approval and linked refunds', () => testFinancialOperations({ assistedOnly:true }));

@@ -30,6 +30,7 @@ import { toast } from 'sonner';
 // Import modular split components
 import { OverviewTab } from '@/components/dashboard/OverviewTab';
 import { WalletTab } from '@/components/dashboard/WalletTab';
+import { AssistedCryptoOrders } from '@/components/dashboard/AssistedCryptoOrders';
 import { CardsTab } from '@/components/dashboard/CardsTab';
 import { DeliveryTab } from '@/components/dashboard/DeliveryTab';
 import { UtilitiesTab } from '@/components/dashboard/UtilitiesTab';
@@ -632,12 +633,15 @@ const Dashboard = () => {
             />
           )}
           {activeTab === 'wallet' && (
+            <>
+            <AssistedCryptoOrders />
             <WalletTab 
               balance={defaultBalance} 
               showBalance={showBalance}
               setShowBalance={setShowBalance}
               onVerifyBvn={() => setActiveTab('settings')}
             />
+            </>
           )}
           {activeTab === 'cards' && <CardsTab key={`cards-${realtimeTick}`} />}
           {activeTab === 'delivery' && <DeliveryTab />}
