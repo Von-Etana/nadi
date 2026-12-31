@@ -410,6 +410,105 @@ router.post('/register-driver', [
   }
 });
 
+// @route   POST /api/v1/auth/oauth/sync
+// @desc    Ensure Google/OAuth user has a public.users profile & public.wallets row
+// @access  Private (Supabase OAuth access token)
+router.post('/oauth/sync', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    if (!token) {
+      return res.status(401).json({ success: false, message: 'OAuth access token required' });
+    }
+
+    const { data: { user: authUser }, error: authErr } = await supabase.auth.getUser(token);
+    if (authErr || !authUser) {
+      return res.status(401).json({ success: false, message: authErr?.message || 'Invalid OAuth session' });
+    }
+
+    const meta = authUser.user_metadata || {};
+    const fullName = String(meta.full_name || meta.name || '').trim();
+    const nameParts = fullName ? fullName.split(/\s+/) : [];
+    const derivedFirst = String(meta.given_name || meta.firstName || nameParts[0] || 'Kerma').trim();
+    const derivedLast = String(meta.family_name || meta.lastName || nameParts.slice(1).join(' ') || 'User').trim();
+    const avatarUrl = meta.avatar_url || meta.picture || null;
+    const email = String(authUser.email || '').trim().toLowerCase();
+
+    const { data: existing } = await supabase
+      .from('users')
+      .select('*')
+      .eq('id', authUser.id)
+      .maybeSingle();
+
+    let userRow = existing;
+    if (!userRow) {
+      const referralCode = `KRM${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+      const { data: inserted, error: insertErr } = await supabase
+        .from('users')
+        .insert({
+          id: authUser.id,
+          email,
+          first_name: derivedFirst,
+          last_name: derivedLast,
+          phone: authUser.phone || meta.phone || '',
+          avatar: avatarUrl,
+          role: 'user',
+          is_email_verified: true,
+          is_active: true,
+          referral_code: referralCode
+        })
+        .select('*')
+        .single();
+      if (insertErr) throw insertErr;
+      userRow = inserted;
+    } else {
+      const patch = {};
+      if (!userRow.first_name && derivedFirst) patch.first_name = derivedFirst;
+      if (!userRow.last_name && derivedLast) patch.last_name = derivedLast;
+      if (!userRow.avatar && avatarUrl) patch.avatar = avatarUrl;
+      if (!userRow.is_email_verified) patch.is_email_verified = true;
+      if (Object.keys(patch).length > 0) {
+        patch.updated_at = new Date().toISOString();
+        const { data: updated } = await supabase
+          .from('users')
+          .update(patch)
+          .eq('id', authUser.id)
+          .select('*')
+          .maybeSingle();
+        if (updated) userRow = updated;
+      }
+    }
+
+    // Ensure wallet row exists
+    const { data: existingWallet } = await supabase
+      .from('wallets')
+      .select('id')
+      .eq('user_id', authUser.id)
+      .maybeSingle();
+    if (!existingWallet) {
+      await supabase.from('wallets').insert({ user_id: authUser.id }).catch(() => undefined);
+    }
+
+    res.json({
+      success: true,
+      user: {
+        id: userRow.id,
+        firstName: userRow.first_name,
+        lastName: userRow.last_name,
+        email: userRow.email,
+        phone: userRow.phone || '',
+        role: userRow.role || 'user',
+        avatar: userRow.avatar || avatarUrl,
+        isEmailVerified: Boolean(userRow.is_email_verified),
+        kycStatus: userRow.kyc_status || 'unverified'
+      }
+    });
+  } catch (error) {
+    logger.error('OAuth sync error:', error);
+    res.status(500).json({ success: false, message: 'Failed to sync Google account' });
+  }
+});
+
 // @route   POST /api/v1/auth/login
 // @desc    Login user
 // @access  Public

@@ -33,6 +33,7 @@ interface AuthState {
 
 interface AuthContextType extends AuthState {
   login: (email: string, password: string, twoFactorCode?: string) => Promise<{ requires2FA?: boolean; authenticated?: boolean }>;
+  loginWithGoogle: () => Promise<void>;
   register: (data: RegisterData) => Promise<{ authenticated: boolean; message?: string }>;
   logout: () => Promise<void>;
   resetAuth: () => Promise<void>;
@@ -221,6 +222,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     throw new Error('Login failed. Please check your credentials.');
   }, [clearAuthState, fetchProfile]);
 
+  const loginWithGoogle = useCallback(async () => {
+    await clearAuthState();
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        queryParams: {
+          prompt: 'select_account'
+        }
+      }
+    });
+    if (error) {
+      throw new Error(error.message || 'Google sign-in failed to start.');
+    }
+  }, [clearAuthState]);
+
   const register = useCallback(async (registerData: RegisterData) => {
     await clearAuthState();
     const requestVersion = authVersion.current;
@@ -282,7 +299,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, register, logout, resetAuth: clearAuthState, updateUser }}>
+    <AuthContext.Provider value={{ ...state, login, loginWithGoogle, register, logout, resetAuth: clearAuthState, updateUser }}>
       {children}
     </AuthContext.Provider>
   );
