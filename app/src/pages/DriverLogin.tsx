@@ -164,13 +164,21 @@ const DriverLogin = () => {
             </Button>
           </form>
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <Link to="/login" className="hover:text-[#ea580c] font-medium">
-              Customer Login
-            </Link>
-            <Link to="/forgot-password" className="hover:text-[#ea580c] font-medium">
-              Forgot Password?
-            </Link>
+          <div className="pt-2 border-t border-slate-100 space-y-2.5 text-xs text-slate-500">
+            <p className="text-center">
+              New delivery rider?{' '}
+              <Link to="/driver/register" className="text-[#ea580c] font-bold hover:underline">
+                Register as a Rider
+              </Link>
+            </p>
+            <div className="flex items-center justify-between">
+              <Link to="/login" className="hover:text-[#ea580c] font-medium">
+                Customer Login
+              </Link>
+              <Link to="/forgot-password" className="hover:text-[#ea580c] font-medium">
+                Forgot Password?
+              </Link>
+            </div>
           </div>
         </div>
       </div>

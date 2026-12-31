@@ -946,7 +946,7 @@ router.post('/driver/onboarding/complete', auth, authorize('driver', 'admin', 's
 
     const { data: userRow, error: fetchErr } = await supabase
       .from('users')
-      .select('id, password, phone, preferences')
+      .select('id, email, phone, preferences')
       .eq('id', req.user.id)
       .single();
 
@@ -957,12 +957,20 @@ router.post('/driver/onboarding/complete', auth, authorize('driver', 'admin', 's
     const prefs = userRow.preferences && typeof userRow.preferences === 'object' ? { ...userRow.preferences } : {};
     const currentProfile = prefs.driverProfile && typeof prefs.driverProfile === 'object' ? { ...prefs.driverProfile } : {};
 
+    const isBike = String(vehicleType).trim().toLowerCase() === 'bike';
+    if (!isBike && !licensePhotoUrl && !currentProfile.licensePhotoUrl) {
+      return res.status(400).json({
+        success: false,
+        message: "Driver's license photo is required for Car, Van, and Truck riders."
+      });
+    }
+
     const updates = {
       phone: sanitizeText(phone),
       updated_at: new Date().toISOString()
     };
 
-    // Require password change if mustChangePassword is set or newPassword is supplied
+    // Require password change via Supabase Auth if mustChangePassword is set or newPassword is supplied
     if (currentProfile.mustChangePassword || newPassword) {
       if (!newPassword || String(newPassword).length < 8) {
         return res.status(400).json({ success: false, message: 'New password must be at least 8 characters' });
@@ -970,11 +978,23 @@ router.post('/driver/onboarding/complete', auth, authorize('driver', 'admin', 's
       if (!currentPassword) {
         return res.status(400).json({ success: false, message: 'Please enter the temporary password provided by Admin' });
       }
-      const match = await bcrypt.compare(String(currentPassword), userRow.password);
-      if (!match) {
+      const { createClient } = require('@supabase/supabase-js');
+      const anonClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, {
+        auth: { autoRefreshToken: false, persistSession: false }
+      });
+      const { error: verifyErr } = await anonClient.auth.signInWithPassword({
+        email: userRow.email,
+        password: String(currentPassword)
+      });
+      if (verifyErr) {
         return res.status(400).json({ success: false, message: 'Current temporary password is incorrect' });
       }
-      updates.password = await bcrypt.hash(String(newPassword), 12);
+      const { error: pwdErr } = await supabase.auth.admin.updateUserById(req.user.id, {
+        password: String(newPassword)
+      });
+      if (pwdErr) {
+        return res.status(400).json({ success: false, message: pwdErr.message || 'Failed to update password' });
+      }
     }
 
     let safeLicenseUrl = currentProfile.licensePhotoUrl || null;

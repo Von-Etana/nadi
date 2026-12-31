@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bike,
@@ -7,6 +7,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  FileCheck,
   KeyRound,
   Loader2,
   MapPin,
@@ -15,7 +16,8 @@ import {
   RefreshCw,
   ShieldCheck,
   Truck,
-  UserCheck
+  UserCheck,
+  X
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -71,8 +73,35 @@ const initialCreateForm = {
   vehiclePlate: '',
   zone: '',
   emergencyContactName: '',
-  emergencyContactPhone: ''
+  emergencyContactPhone: '',
+  licensePhotoUrl: ''
 };
+
+function compressLicenseImage(file: File, maxWidth = 1200, quality = 0.78): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Compression unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function generateTempPassword() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
@@ -94,6 +123,8 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
     password: string;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingLicense, setUploadingLicense] = useState(false);
+  const licenseFileRef = useRef<HTMLInputElement | null>(null);
 
   const [editDriver, setEditDriver] = useState<AdminDriver | null>(null);
   const [editForm, setEditForm] = useState({
@@ -125,9 +156,17 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const requiresLicense = createForm.vehicleType !== 'Bike';
+    if (requiresLicense && !createForm.licensePhotoUrl) {
+      toast.error(`Driver's license photo is required for ${createForm.vehicleType} riders`);
+      return;
+    }
     try {
       setSaving(true);
-      const res = await adminApi.createDriver(createForm);
+      const res = await adminApi.createDriver({
+        ...createForm,
+        licensePhotoUrl: requiresLicense ? createForm.licensePhotoUrl : undefined
+      });
       if (res.data?.success) {
         toast.success(res.data.message || 'Rider account created');
         setCreatedCredentials({
@@ -397,13 +436,69 @@ export const AdminRidersPanel = ({ drivers, onRefresh }: AdminRidersPanelProps) 
                     placeholder="080..."
                   />
                 </div>
+
+                {createForm.vehicleType !== 'Bike' && (
+                  <div className="md:col-span-2 space-y-1.5 pt-1">
+                    <Label className="text-xs font-semibold">
+                      Driver&apos;s License Photo <span className="text-red-600">* (Required for {createForm.vehicleType})</span>
+                    </Label>
+                    <input
+                      ref={licenseFileRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          setUploadingLicense(true);
+                          const dataUrl = await compressLicenseImage(file);
+                          setCreateForm((p) => ({ ...p, licensePhotoUrl: dataUrl }));
+                          toast.success("Driver's license attached");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : 'Could not process image');
+                        } finally {
+                          setUploadingLicense(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                    {createForm.licensePhotoUrl ? (
+                      <div className="relative rounded-xl overflow-hidden border border-slate-200 max-w-sm">
+                        <img src={createForm.licensePhotoUrl} alt="Driver's license preview" className="w-full h-40 object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setCreateForm((p) => ({ ...p, licensePhotoUrl: '' }))}
+                          className="absolute top-2 right-2 p-1 rounded-full bg-black/70 text-white"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={uploadingLicense}
+                        onClick={() => licenseFileRef.current?.click()}
+                        className="w-full h-24 rounded-xl border-dashed border-2 border-orange-300 bg-orange-50/40 flex flex-col gap-1 text-xs"
+                      >
+                        {uploadingLicense ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileCheck className="w-5 h-5 text-[#ea580c]" />}
+                        <span className="font-bold text-slate-800">Upload Driver&apos;s License Photo</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <Button type="button" variant="outline" onClick={() => setView('list')}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={saving} className="bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold">
+                <Button
+                  type="submit"
+                  disabled={saving || (createForm.vehicleType !== 'Bike' && !createForm.licensePhotoUrl)}
+                  className="bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold"
+                >
                   {saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <UserCheck className="w-4 h-4 mr-1.5" />}
                   Create Rider Account
                 </Button>

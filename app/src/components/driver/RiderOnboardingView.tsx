@@ -138,9 +138,15 @@ export const RiderOnboardingView = ({
     setStep(2);
   };
 
+  const requiresDriversLicense = vehicleType !== 'Bike';
+
   const handleNextFromStep2 = () => {
     if (!phone.trim() || !vehicleType.trim() || !vehiclePlate.trim()) {
       toast.error('Phone number, vehicle type, and plate number are required');
+      return;
+    }
+    if (requiresDriversLicense && !licensePhotoUrl) {
+      toast.error(`Driver's license photo is required for ${vehicleType} riders`);
       return;
     }
     setStep(3);
@@ -336,41 +342,50 @@ export const RiderOnboardingView = ({
               </div>
 
               {/* Camera / Photo Uploads */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Driver&apos;s License / Rider ID</Label>
-                  <input
-                    ref={licenseInputRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={(e) => void handlePhotoUpload('license', e)}
-                    className="hidden"
-                  />
-                  {licensePhotoUrl ? (
-                    <div className="relative rounded-xl overflow-hidden border border-slate-200">
-                      <img src={licensePhotoUrl} alt="License preview" className="w-full h-32 object-cover" />
-                      <button
+              {!requiresDriversLicense && (
+                <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  Driver&apos;s license upload is <strong>not required</strong> for Motorbike / Dispatch Bike riders.
+                </p>
+              )}
+              <div className={`grid grid-cols-1 ${requiresDriversLicense ? 'sm:grid-cols-2' : ''} gap-3 pt-1`}>
+                {requiresDriversLicense && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">
+                      Driver&apos;s License Photo <span className="text-red-600">* (Required for {vehicleType})</span>
+                    </Label>
+                    <input
+                      ref={licenseInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => void handlePhotoUpload('license', e)}
+                      className="hidden"
+                    />
+                    {licensePhotoUrl ? (
+                      <div className="relative rounded-xl overflow-hidden border border-slate-200">
+                        <img src={licensePhotoUrl} alt="License preview" className="w-full h-32 object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setLicensePhotoUrl('')}
+                          className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/70 text-white"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <Button
                         type="button"
-                        onClick={() => setLicensePhotoUrl('')}
-                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/70 text-white"
+                        variant="outline"
+                        disabled={uploadingField === 'license'}
+                        onClick={() => licenseInputRef.current?.click()}
+                        className="w-full h-24 rounded-xl border-dashed border-2 border-orange-300 bg-orange-50/40 flex flex-col gap-1 text-xs"
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={uploadingField === 'license'}
-                      onClick={() => licenseInputRef.current?.click()}
-                      className="w-full h-24 rounded-xl border-dashed border-2 flex flex-col gap-1 text-xs"
-                    >
-                      {uploadingField === 'license' ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileCheck className="w-5 h-5 text-[#ea580c]" />}
-                      <span>Capture / Upload ID</span>
-                    </Button>
-                  )}
-                </div>
+                        {uploadingField === 'license' ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileCheck className="w-5 h-5 text-[#ea580c]" />}
+                        <span>Capture / Upload Driver&apos;s License</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold">Rider Profile Selfie</Label>

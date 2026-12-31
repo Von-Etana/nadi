@@ -16,6 +16,7 @@ const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const AdminDashboard = lazy(() => import('@/pages/AdminDashboard'));
 const DriverPortal = lazy(() => import('@/pages/DriverPortal'));
 const DriverLogin = lazy(() => import('@/pages/DriverLogin'));
+const DriverRegister = lazy(() => import('@/pages/DriverRegister'));
 
 const PageLoader = () => (
   <div className="min-h-screen flex items-center justify-center bg-[#fafafa]">
@@ -38,6 +39,7 @@ function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/admin/login" element={<AdminLogin />} />
               <Route path="/driver/login" element={<DriverLogin />} />
+              <Route path="/driver/register" element={<DriverRegister />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/register" element={<Register />} />

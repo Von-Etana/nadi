@@ -128,6 +128,24 @@ export const authApi = {
     return httpClient.post('/auth/register', data);
   },
 
+  async registerDriver(data: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+    password: string;
+    vehicleType: string;
+    vehiclePlate: string;
+    zone?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    licensePhotoUrl?: string;
+    profilePhotoUrl?: string;
+    acceptedAgreement: boolean;
+  }) {
+    return httpClient.post('/auth/register-driver', data);
+  },
+
   async login(data: { email: string; password: string }) {
     const response = await httpClient.post<{ token: string; user: any }>('/auth/login', data);
     if (response.data?.token) {
@@ -702,6 +720,7 @@ export const adminApi = {
     zone?: string;
     emergencyContactName?: string;
     emergencyContactPhone?: string;
+    licensePhotoUrl?: string;
   }) {
     return httpClient.post('/admin/drivers', data);
   },

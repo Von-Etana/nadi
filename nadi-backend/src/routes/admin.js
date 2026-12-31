@@ -562,12 +562,31 @@ router.post('/drivers', async (req, res) => {
     const zone = String(req.body.zone || '').trim();
     const emergencyContactName = String(req.body.emergencyContactName || '').trim();
     const emergencyContactPhone = String(req.body.emergencyContactPhone || '').trim();
+    const rawLicensePhoto = req.body.licensePhotoUrl || null;
 
     if (!firstName || !lastName || !email || !phone) {
       return res.status(400).json({ success: false, message: 'First name, last name, email, and phone are required' });
     }
     if (password.length < 8) {
       return res.status(400).json({ success: false, message: 'Temporary password must be at least 8 characters' });
+    }
+
+    const isBike = vehicleType.toLowerCase() === 'bike';
+    if (!isBike && !rawLicensePhoto) {
+      return res.status(400).json({
+        success: false,
+        message: "Driver's license photo is required when onboarding Car, Van, or Truck riders."
+      });
+    }
+
+    let safeLicenseUrl = null;
+    if (rawLicensePhoto) {
+      const { validateSafeAssetRef } = require('../utils/uploadGuard');
+      const check = validateSafeAssetRef(rawLicensePhoto, { allowDataImage: true, maxBytes: 3 * 1024 * 1024 });
+      if (!check.ok) {
+        return res.status(400).json({ success: false, message: `Driver's license upload invalid: ${check.message}` });
+      }
+      safeLicenseUrl = check.value;
     }
 
     const { data: existing } = await supabase
@@ -583,8 +602,6 @@ router.post('/drivers', async (req, res) => {
       });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 12);
-    const referralCode = `DRV${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
     const driverProfile = {
       availabilityStatus: 'offline',
       vehicleType,
@@ -592,37 +609,54 @@ router.post('/drivers', async (req, res) => {
       zone,
       emergencyContactName,
       emergencyContactPhone,
+      licensePhotoUrl: safeLicenseUrl,
       onboardingCompleted: false,
       mustChangePassword: true,
       onboardedByAdminAt: new Date().toISOString(),
       lastActiveAt: new Date().toISOString()
     };
 
+    const { data: authData, error: authErr } = await supabase.auth.admin.createUser({
+      email,
+      password,
+      phone,
+      email_confirm: true,
+      user_metadata: { firstName, lastName, phone, role: 'driver' }
+    });
+
+    if (authErr || !authData?.user) {
+      return res.status(400).json({
+        success: false,
+        message: authErr?.message || 'Failed to create rider auth account'
+      });
+    }
+
+    const createdId = authData.user.id;
     const { data: created, error: createErr } = await supabase
       .from('users')
-      .insert({
+      .update({
         first_name: firstName,
         last_name: lastName,
-        email,
         phone,
-        password: hashedPassword,
         role: 'driver',
         is_email_verified: true,
         is_active: true,
-        referral_code: referralCode,
         preferences: {
           currency: 'NGN',
           language: 'en',
           notifications: { email: true, sms: true, push: true, marketing: false },
           driverProfile
-        }
+        },
+        updated_at: new Date().toISOString()
       })
+      .eq('id', createdId)
       .select('id, first_name, last_name, email, phone, role, is_active, preferences, created_at')
       .single();
 
-    if (createErr) throw createErr;
-
-    await supabase.from('wallets').insert({ user_id: created.id }).catch(() => undefined);
+    if (createErr) {
+      await supabase.auth.admin.deleteUser(createdId).catch(() => undefined);
+      throw createErr;
+    }
 
     await logAdminAction(req, 'driver_onboarded', 'user', created.id, {
       email,
