@@ -360,7 +360,7 @@ export const CryptoTab = ({ cryptoBalance: initialCryptoBalance }: CryptoTabProp
       }
 
       if (response.data && response.data.success) {
-        setSuccess(`Successfully completed ${activeAction} trade!`);
+        setSuccess(activeAction === 'withdraw' ? (response.data.message || 'Crypto withdrawal is pending confirmation.') : `Successfully completed ${activeAction} trade!`);
         setTradeAmount('');
         setWithdrawAddress('');
         setWithdrawNetworkConfirmed(false);

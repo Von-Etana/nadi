@@ -795,10 +795,13 @@ router.post('/withdraw', auth, [
     }
 
     const txId = txResult.tx_id;
+    let quidaxUserId;
+    let payoutRequested = false;
+    let payoutAccepted = false;
 
     try {
       // 2. Fetch sub-user ID
-      const quidaxUserId = await quidaxService.getOrCreateSubuser(
+      quidaxUserId = await quidaxService.getOrCreateSubuser(
         req.user.id,
         req.user.email,
         req.user.first_name,
@@ -806,6 +809,7 @@ router.post('/withdraw', auth, [
       );
 
       // 3. Trigger crypto withdrawal with explicit validated network and reference
+      payoutRequested = true;
       const quidaxResponse = await quidaxService.createWithdrawal(
         quidaxUserId,
         symbol,
@@ -822,25 +826,27 @@ router.post('/withdraw', auth, [
       });
 
       if (quidaxResponse?.status === 'success' && quidaxResponse?.data?.id) {
+        payoutAccepted = true;
         // Update transaction reference, network & on-chain txid if returned
-        await supabase
+        const { error: recordError } = await supabase
           .from('transactions')
           .update({
             provider: {
               name: 'quidax',
               reference: String(quidaxResponse.data.id),
               network: networkMeta.id,
-              txid: quidaxResponse.data?.txid || quidaxResponse.data?.hash || null
+              txid: quidaxResponse.data?.txId || quidaxResponse.data?.txid || quidaxResponse.data?.hash || null
             },
             metadata: {
               network: networkMeta.id,
               networkLabel: networkMeta.label,
               address: trimmedAddress,
               symbol,
-              txid: quidaxResponse.data?.txid || quidaxResponse.data?.hash || null
+              txid: quidaxResponse.data?.txId || quidaxResponse.data?.txid || quidaxResponse.data?.hash || null
             }
           })
           .eq('id', txId);
+        if (recordError) throw recordError;
 
         await createNotification({
           user: req.user.id,
@@ -862,7 +868,8 @@ router.post('/withdraw', auth, [
         });
       } else {
         const providerErr = new Error(quidaxResponse?.message || 'Quidax rejected the withdrawal request');
-        providerErr.explicitRejection = true;
+        providerErr.explicitRejection = quidaxResponse?.status === 'error';
+        providerErr.providerCode = quidaxResponse?.data?.code;
         throw providerErr;
       }
     } catch (quidaxError) {
@@ -873,38 +880,50 @@ router.post('/withdraw', auth, [
         quidaxError.message ||
         'Crypto provider rejected the withdrawal';
 
-      logger.error(
-        `Quidax payout error for ${reference} (status ${statusCode || 'none'}): ${JSON.stringify(quidaxError.response?.data || quidaxError.message)}`
-      );
-
+      const providerCode = String(quidaxError.response?.data?.data?.code || quidaxError.providerCode || '');
+      const providerRestricted = payoutRequested && !payoutAccepted && providerCode === '140017';
+      logger.error(`Quidax payout error for ${reference}`, {
+        stage: payoutAccepted ? 'record_payout' : payoutRequested ? 'create_withdrawal' : 'resolve_subaccount',
+        quidaxUserId, currency: symbol, network: networkMeta.quidaxCode, statusCode, providerCode
+      });
       const isTimeout = quidaxError.code === 'ECONNABORTED' || quidaxError.code === 'ETIMEDOUT';
-      const shouldRefund =
-        quidaxError.explicitRejection ||
-        !isTimeout;
+      const shouldRefund = !payoutRequested || (!payoutAccepted && (providerRestricted || quidaxError.explicitRejection ||
+        (!isTimeout && statusCode >= 400 && statusCode < 500 && statusCode !== 429)));
 
       if (shouldRefund) {
         logger.info(`Refunding crypto withdrawal ${txId} (${reference}): ${errMsg}`);
 
-        await supabase.rpc('refund_crypto_withdrawal', {
+        const { error: refundError } = await supabase.rpc('refund_crypto_withdrawal', {
           p_tx_id: txId,
           p_user_id: req.user.id,
           p_symbol: symbol,
           p_amount: amount,
           p_reason: errMsg
         });
+        if (refundError) {
+          logger.error(`Crypto withdrawal refund failed for ${reference}:`, refundError);
+          return res.status(503).json({
+            success: false,
+            code: 'REFUND_RECONCILIATION_REQUIRED',
+            message: 'Withdrawal was rejected, but your balance could not be restored automatically. Please contact support with your transaction reference.',
+            reference
+          });
+        }
 
-        return res.status(400).json({
+        return res.status(providerRestricted ? 503 : 400).json({
           success: false,
-          message: `Withdrawal failed: ${errMsg}. Your ${symbol.toUpperCase()} balance has been refunded.`
+          code: providerRestricted ? 'PROVIDER_PAYOUT_RESTRICTED' : 'WITHDRAWAL_REJECTED',
+          message: providerRestricted
+            ? `The provider rejected this withdrawal. Your ${symbol.toUpperCase()} balance has been restored. Contact support with reference ${reference}.`
+            : `Withdrawal failed. Your ${symbol.toUpperCase()} balance has been refunded.`
         });
       }
 
-      // Only keep pending on genuine network timeout where provider state is uncertain
-      logger.warn(`Keeping crypto withdrawal ${txId} pending due to network timeout`);
+      logger.warn(`Keeping crypto withdrawal ${txId} pending because provider outcome is uncertain`);
 
       res.json({
         success: true,
-        message: 'Crypto withdrawal is processing. Click Sync Deposits shortly to confirm status.',
+        message: 'Withdrawal status is being checked. Do not retry until this transaction is reconciled.',
         transaction: {
           id: txId,
           reference,
